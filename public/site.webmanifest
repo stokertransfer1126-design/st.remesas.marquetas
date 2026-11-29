@@ -1,0 +1,17 @@
+{
+  "name": "ST Remesas · Buscador de Negocios y Minimapa en Tiempo Real",
+  "short_name": "ST Remesas",
+  "description": "Directorio interactivo de tiendas mexicanas, comercios latinos y envíos de remesas en EE. UU. y Canadá con minimapa en tiempo real.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d12",
+  "theme_color": "#090d12",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "any",
+      "type": "image/jpeg"
+    }
+  ]
+}

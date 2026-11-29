@@ -1,0 +1,6 @@
+{
+  "name": "ST Remesas · Buscador y Minimapa",
+  "description": "Buscador personalizado y minimapa interactivo con Google Maps Platform conectado en tiempo real al directorio de negocios y remesas de ST Remesas.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

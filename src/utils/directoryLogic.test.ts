@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildCsvExport,
+  buildFullAddress,
+  calculateHaversineKm,
+  extractCityFromAddress,
+  extractUsStateCodeFromAddress,
+  filterAndSortIndexedRecords,
+  formatDistance,
+  formatDuration,
+  indexRecord,
+  normalizeText,
+  parseRecentSearchesJson,
+  removeRecentSearchById,
+  sanitizeCsvCell,
+  upsertRecentSearch,
+} from './directoryLogic';
+import type { DirectoryRecord } from '../types/directory';
+
+const SAMPLE_RECORDS: DirectoryRecord[] = [
+  {
+    id: 'US-001',
+    name: 'TIENDA MEXICANA LOS POTRILLOS',
+    address: '2419 N FAYETTEVILLE ST STE B',
+    city: 'ASHEBORO',
+    state: 'NC',
+    postal_code: '27203',
+    country: 'US',
+    phone: '(336) 683-0883',
+    category: 'Tienda mexicana/latina',
+    providers: ['Barri'],
+    remittance_status: 'source_listed',
+  },
+  {
+    id: 'US-002',
+    name: 'COMPARE FOODS - APEX',
+    address: '301 E WILLIAMS ST',
+    city: 'APEX',
+    state: 'NC',
+    postal_code: '27502',
+    country: 'US',
+    phone: '+19193627949',
+    category: 'Tienda de alimentos o conveniencia',
+    providers: ['MoneyGram'],
+    remittance_status: 'pending',
+  },
+  {
+    id: 'US-003',
+    name: 'LA ESTRELLA CARNICERÍA',
+    address: '1200 S MAIN ST',
+    city: 'SANTA ANA',
+    state: 'CA',
+    postal_code: '92707',
+    country: 'US',
+    phone: '(714) 555-0199',
+    category: 'Carnicería',
+    providers: ['Intermex', 'Ria'],
+    remittance_status: 'source_listed',
+  },
+  {
+    id: 'US-004',
+    name: 'MERCADO SAN JOSÉ',
+    address: '500 CONGRESS AVE',
+    city: 'AUSTIN',
+    state: 'TX',
+    postal_code: '78701',
+    country: 'US',
+    phone: '(512) 555-0123',
+    category: 'Supermercado',
+    providers: ['Western Union'],
+    remittance_status: 'source_listed',
+  },
+];
+
+const INDEXED = SAMPLE_RECORDS.map(indexRecord);
+
+test('normalizeText strips Spanish accents and collapses whitespace', () => {
+  assert.equal(normalizeText('  Carnicería   San José  '), 'carniceria san jose');
+});
+
+test('priority scope restricts results to priority states and orders NC before CA', () => {
+  const results = filterAndSortIndexedRecords(INDEXED, {
+    query: '',
+    scope: 'priority',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    sort: 'priority',
+  });
+  assert.equal(results.length, 3);
+  assert.equal(results[0].state, 'NC');
+  assert.equal(results[0].city, 'APEX');
+  assert.equal(results[1].city, 'ASHEBORO');
+  assert.equal(results[2].state, 'CA');
+});
+
+test('all scope includes non-priority states like TX', () => {
+  const results = filterAndSortIndexedRecords(INDEXED, {
+    query: 'san jose',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    sort: 'priority',
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 'US-004');
+});
+
+test('phone search matches formatted numbers by raw digits', () => {
+  const results = filterAndSortIndexedRecords(INDEXED, {
+    query: '3366830883',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    sort: 'priority',
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 'US-001');
+});
+
+test('filters combine provider and remittance status accurately', () => {
+  const results = filterAndSortIndexedRecords(INDEXED, {
+    query: '',
+    scope: 'priority',
+    state: 'NC',
+    provider: 'MoneyGram',
+    category: '',
+    status: 'pending',
+    sort: 'name',
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 'US-002');
+});
+
+test('sanitizeCsvCell neutralizes spreadsheet formula injection', () => {
+  assert.equal(sanitizeCsvCell('=CMD()'), `"'=CMD()"`);
+  assert.equal(sanitizeCsvCell('+19193627949'), `"'+19193627949"`);
+  assert.equal(sanitizeCsvCell('Normal "Text"'), `\"Normal \"\"Text\"\"\"`);
+});
+
+test('buildCsvExport includes UTF-8 BOM and expected rows', () => {
+  const csv = buildCsvExport([SAMPLE_RECORDS[0]]);
+  assert.equal(csv.startsWith('\uFEFF'), true);
+  assert.equal(csv.includes('TIENDA MEXICANA LOS POTRILLOS'), true);
+  assert.equal(csv.includes('Barri'), true);
+});
+
+test('geospatial distance and duration formatting work cleanly', () => {
+  const km = calculateHaversineKm(
+    { lat: 35.7796, lng: -78.6382 }, // Raleigh
+    { lat: 35.994, lng: -78.8986 } // Durham
+  );
+  assert.ok(km > 25 && km < 40, `Expected ~33 km, got ${km}`);
+  assert.equal(formatDistance(850), '850 m');
+  assert.equal(formatDistance(4250), '4.3 km');
+  assert.equal(formatDuration(14 * 60000), '14 min');
+  assert.equal(formatDuration(95 * 60000), '1 h 35 min');
+});
+
+test('address helpers extract US city and state cleanly', () => {
+  assert.equal(extractUsStateCodeFromAddress('Charlotte, NC 28202, USA'), 'NC');
+  assert.equal(extractCityFromAddress('2419 N Fayetteville St, Asheboro, NC 27203, USA'), 'Asheboro');
+  assert.equal(extractCityFromAddress('Miami, FL, USA'), 'Miami');
+  assert.equal(
+    buildFullAddress(SAMPLE_RECORDS[0]),
+    '2419 N FAYETTEVILLE ST STE B, ASHEBORO, NC, 27203, US'
+  );
+});
+
+test('recent searches helpers deduplicate, cap length, remove items, and safely parse JSON', () => {
+  let list = upsertRecentSearch([], {
+    id: 'query:asheboro',
+    kind: 'query',
+    label: 'Asheboro',
+    sublabel: 'Búsqueda en NC',
+    query: 'Asheboro',
+    state: 'NC',
+    timestamp: 100,
+  });
+  list = upsertRecentSearch(list, {
+    id: 'record:US-001',
+    kind: 'record',
+    label: 'TIENDA MEXICANA LOS POTRILLOS',
+    sublabel: 'ASHEBORO, NC',
+    query: 'TIENDA MEXICANA LOS POTRILLOS',
+    record: SAMPLE_RECORDS[0],
+    timestamp: 200,
+  });
+  // Re-inserting "asheboro" with different casing should move it to index 0 and keep length at 2
+  list = upsertRecentSearch(list, {
+    id: 'query:asheboro-2',
+    kind: 'query',
+    label: '  asheboro ',
+    sublabel: 'Búsqueda reciente',
+    query: 'asheboro',
+    timestamp: 300,
+  });
+
+  assert.equal(list.length, 2);
+  assert.equal(list[0].label, 'asheboro');
+  assert.equal(list[1].id, 'record:US-001');
+
+  const serialized = JSON.stringify(list);
+  const parsed = parseRecentSearchesJson(serialized);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[1].record?.id, 'US-001');
+
+  const afterRemove = removeRecentSearchById(parsed, parsed[0].id);
+  assert.equal(afterRemove.length, 1);
+  assert.equal(afterRemove[0].id, 'record:US-001');
+
+  assert.deepEqual(parseRecentSearchesJson('invalid-json{'), []);
+});
+
