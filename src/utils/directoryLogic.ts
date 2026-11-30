@@ -1,4 +1,10 @@
-import type { DirectoryRecord, PriorityStateConfig, SearchFilters } from '../types/directory';
+import type {
+  DirectoryRecord,
+  PriorityStateConfig,
+  RecordOrigin,
+  RecordProfiles,
+  SearchFilters,
+} from '../types/directory';
 
 export const DEFAULT_PRIORITY_STATES: PriorityStateConfig[] = [
   {
@@ -27,6 +33,115 @@ export const DEFAULT_PRIORITY_STATES: PriorityStateConfig[] = [
   },
 ];
 
+export const COUNTRY_NAMES_ES: Record<string, string> = {
+  US: 'Estados Unidos',
+  CA: 'Canadá',
+  MX: 'México',
+  PR: 'Puerto Rico',
+};
+
+export const STATE_NAMES_ES: Record<string, string> = {
+  AL: 'Alabama',
+  AK: 'Alaska',
+  AZ: 'Arizona',
+  AR: 'Arkansas',
+  CA: 'California',
+  CO: 'Colorado',
+  CT: 'Connecticut',
+  DE: 'Delaware',
+  DC: 'Distrito de Columbia',
+  FL: 'Florida',
+  GA: 'Georgia',
+  HI: 'Hawái',
+  ID: 'Idaho',
+  IL: 'Illinois',
+  IN: 'Indiana',
+  IA: 'Iowa',
+  KS: 'Kansas',
+  KY: 'Kentucky',
+  LA: 'Luisiana',
+  ME: 'Maine',
+  MD: 'Maryland',
+  MA: 'Massachusetts',
+  MI: 'Míchigan',
+  MN: 'Minnesota',
+  MS: 'Misisipi',
+  MO: 'Misuri',
+  MT: 'Montana',
+  NE: 'Nebraska',
+  NV: 'Nevada',
+  NH: 'Nuevo Hampshire',
+  NJ: 'Nueva Jersey',
+  NM: 'Nuevo México',
+  NY: 'Nueva York',
+  NC: 'Carolina del Norte',
+  ND: 'Dakota del Norte',
+  OH: 'Ohio',
+  OK: 'Oklahoma',
+  OR: 'Oregón',
+  PA: 'Pensilvania',
+  RI: 'Rhode Island',
+  SC: 'Carolina del Sur',
+  SD: 'Dakota del Sur',
+  TN: 'Tennessee',
+  TX: 'Texas',
+  UT: 'Utah',
+  VT: 'Vermont',
+  VA: 'Virginia',
+  WA: 'Washington',
+  WV: 'Virginia Occidental',
+  WI: 'Wisconsin',
+  WY: 'Wyoming',
+  PR: 'Puerto Rico',
+  GU: 'Guam',
+  VI: 'Islas Vírgenes',
+  AB: 'Alberta',
+  BC: 'Columbia Británica',
+  ON: 'Ontario',
+  QC: 'Quebec',
+  MB: 'Manitoba',
+  SK: 'Saskatchewan',
+  NS: 'Nueva Escocia',
+  NB: 'Nuevo Brunswick',
+  NL: 'Terranova y Labrador',
+  PE: 'Isla del Príncipe Eduardo',
+  NT: 'Territorios del Noroeste',
+  YT: 'Yukón',
+  NU: 'Nunavut',
+  AGU: 'Aguascalientes',
+  BCN: 'Baja California',
+  BCS: 'Baja California Sur',
+  CAM: 'Campeche',
+  CHH: 'Chihuahua',
+  CHP: 'Chiapas',
+  CMX: 'Ciudad de México',
+  COA: 'Coahuila',
+  COL: 'Colima',
+  DUR: 'Durango',
+  GRO: 'Guerrero',
+  GUA: 'Guanajuato',
+  HID: 'Hidalgo',
+  JAL: 'Jalisco',
+  MEX: 'Estado de México',
+  MIC: 'Michoacán',
+  MOR: 'Morelos',
+  NAY: 'Nayarit',
+  NLE: 'Nuevo León',
+  OAX: 'Oaxaca',
+  PUE: 'Puebla',
+  QUE: 'Querétaro',
+  ROO: 'Quintana Roo',
+  SIN: 'Sinaloa',
+  SLP: 'San Luis Potosí',
+  SON: 'Sonora',
+  TAB: 'Tabasco',
+  TAM: 'Tamaulipas',
+  TLA: 'Tlaxcala',
+  VER: 'Veracruz',
+  YUC: 'Yucatán',
+  ZAC: 'Zacatecas',
+};
+
 export interface MapViewportPreset {
   center: { lat: number; lng: number };
   zoom: number;
@@ -37,25 +152,111 @@ export interface MapViewportPreset {
  * when filtering — never used as fabricated business coordinates.
  */
 export const STATE_CAMERA_CENTERS: Record<string, MapViewportPreset> = {
+  ALL: { center: { lat: 37.5, lng: -96.5 }, zoom: 4 },
   US: { center: { lat: 37.8, lng: -95.5 }, zoom: 4 },
-  PRIORITY: { center: { lat: 35.55, lng: -79.85 }, zoom: 7 },
+  CA_COUNTRY: { center: { lat: 53.5, lng: -98.0 }, zoom: 4 },
+  MX_COUNTRY: { center: { lat: 24.5, lng: -102.5 }, zoom: 5 },
+  PR_COUNTRY: { center: { lat: 18.22, lng: -66.45 }, zoom: 9 },
+  PRIORITY: { center: { lat: 35.55, lng: -79.85 }, zoom: 6 },
   AL: { center: { lat: 32.8, lng: -86.8 }, zoom: 7 },
+  AR: { center: { lat: 34.9, lng: -92.4 }, zoom: 7 },
   AZ: { center: { lat: 33.45, lng: -112.07 }, zoom: 7 },
   CA: { center: { lat: 36.1, lng: -119.5 }, zoom: 6 },
   CO: { center: { lat: 39.55, lng: -105.78 }, zoom: 7 },
   FL: { center: { lat: 27.95, lng: -81.65 }, zoom: 6 },
   GA: { center: { lat: 33.4, lng: -83.8 }, zoom: 7 },
   IL: { center: { lat: 41.85, lng: -87.65 }, zoom: 7 },
+  MA: { center: { lat: 42.3, lng: -71.8 }, zoom: 8 },
+  MI: { center: { lat: 43.3, lng: -84.5 }, zoom: 7 },
   NC: { center: { lat: 35.55, lng: -79.4 }, zoom: 7 },
   NJ: { center: { lat: 40.15, lng: -74.5 }, zoom: 8 },
   NV: { center: { lat: 36.17, lng: -115.14 }, zoom: 7 },
   NY: { center: { lat: 40.75, lng: -73.98 }, zoom: 8 },
+  OH: { center: { lat: 40.4, lng: -82.9 }, zoom: 7 },
+  PA: { center: { lat: 40.9, lng: -77.8 }, zoom: 7 },
+  PR: { center: { lat: 18.22, lng: -66.45 }, zoom: 9 },
   SC: { center: { lat: 33.85, lng: -80.95 }, zoom: 7 },
   TN: { center: { lat: 35.85, lng: -86.35 }, zoom: 7 },
   TX: { center: { lat: 31.4, lng: -98.8 }, zoom: 6 },
   VA: { center: { lat: 37.54, lng: -77.44 }, zoom: 7 },
   WA: { center: { lat: 47.4, lng: -120.5 }, zoom: 7 },
+  ON: { center: { lat: 43.7, lng: -79.4 }, zoom: 7 },
+  QC: { center: { lat: 45.55, lng: -73.6 }, zoom: 7 },
+  BC: { center: { lat: 49.28, lng: -123.12 }, zoom: 8 },
+  AB: { center: { lat: 51.05, lng: -114.07 }, zoom: 7 },
+  BCN: { center: { lat: 32.52, lng: -117.02 }, zoom: 8 },
+  NLE: { center: { lat: 25.68, lng: -100.31 }, zoom: 8 },
+  CHH: { center: { lat: 28.63, lng: -106.08 }, zoom: 7 },
+  TAM: { center: { lat: 25.8, lng: -97.9 }, zoom: 7 },
+  SON: { center: { lat: 29.07, lng: -110.95 }, zoom: 7 },
+  COA: { center: { lat: 25.43, lng: -101.0 }, zoom: 7 },
 };
+
+export function getStateDisplayName(code: string): string {
+  const upper = cleanString(code).toUpperCase();
+  return STATE_NAMES_ES[upper] || upper;
+}
+
+export function getCountryDisplayName(code: string): string {
+  const upper = cleanString(code).toUpperCase();
+  return COUNTRY_NAMES_ES[upper] || upper;
+}
+
+export function getOriginDisplayLabel(origin?: RecordOrigin | string): string {
+  switch (origin) {
+    case 'both':
+      return 'ST + Drive';
+    case 'drive':
+      return 'Google Drive';
+    case 'github':
+      return 'Base GitHub';
+    case 'vercel':
+    default:
+      return 'ST Vercel';
+  }
+}
+
+export function parseValidCoords(
+  rawLat: unknown,
+  rawLng: unknown
+): { lat: number; lng: number } | null {
+  if (rawLat === '' || rawLat == null || rawLng === '' || rawLng == null) {
+    return null;
+  }
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180 &&
+    (lat !== 0 || lng !== 0)
+  ) {
+    return { lat, lng };
+  }
+  return null;
+}
+
+export function mergeProfileUrl(
+  profilesObj: RecordProfiles | undefined,
+  rawUrl: unknown
+): RecordProfiles | undefined {
+  const u = cleanString(rawUrl);
+  if (!/^https?:\/\//i.test(u)) return profilesObj;
+  const target: RecordProfiles = profilesObj ? { ...profilesObj } : {};
+  if (/google\.com\/maps|goo\.gl\/maps|maps\.app\.goo\.gl/i.test(u)) {
+    if (!target.google_maps) target.google_maps = u;
+  } else if (/facebook\.com/i.test(u)) {
+    if (!target.facebook) target.facebook = u;
+  } else if (/instagram\.com|tiktok\.com/i.test(u)) {
+    if (!target.instagram) target.instagram = u;
+  } else if (/openstreetmap\.org/i.test(u)) {
+    if (!target.osm) target.osm = u;
+  } else if (!target.website) {
+    target.website = u;
+  }
+  return Object.keys(target).length ? target : undefined;
+}
 
 export function normalizeText(value: unknown): string {
   if (value === null || value === undefined) return '';
@@ -105,11 +306,14 @@ export interface IndexedRecord {
   record: DirectoryRecord;
   searchBlob: string;
   phoneBlob: string;
+  normalizedCountry: string;
   normalizedState: string;
   normalizedCity: string;
   normalizedName: string;
   normalizedCategory: string;
   normalizedProviders: string[];
+  normalizedOrigin: RecordOrigin;
+  hasGps: boolean;
 }
 
 export function indexRecord(record: DirectoryRecord): IndexedRecord {
@@ -117,6 +321,11 @@ export function indexRecord(record: DirectoryRecord): IndexedRecord {
   const aliases = Array.isArray(record.aliases) ? record.aliases : [];
   const cityAliases = Array.isArray(record.city_aliases) ? record.city_aliases : [];
   const altPhones = Array.isArray(record.alternate_phones) ? record.alternate_phones : [];
+  const normalizedState = cleanString(record.state).toUpperCase();
+  const normalizedCountry = cleanString(record.country).toUpperCase() || 'US';
+  const coords = parseValidCoords(record.lat, record.lng);
+  const hasGps = Boolean(coords || record.has_gps);
+  const normalizedOrigin: RecordOrigin = record.origin || 'vercel';
 
   const searchBlob = normalizeText(
     [
@@ -125,11 +334,16 @@ export function indexRecord(record: DirectoryRecord): IndexedRecord {
       record.address,
       record.city,
       ...cityAliases,
-      record.state,
-      record.country,
+      normalizedState,
+      STATE_NAMES_ES[normalizedState] || '',
+      normalizedCountry,
+      COUNTRY_NAMES_ES[normalizedCountry] || '',
       record.postal_code,
       record.phone,
       ...altPhones,
+      record.owner,
+      record.drive_source,
+      record.provider_id,
       record.category,
       ...providers,
     ].join(' ')
@@ -144,11 +358,14 @@ export function indexRecord(record: DirectoryRecord): IndexedRecord {
     record,
     searchBlob,
     phoneBlob,
-    normalizedState: cleanString(record.state).toUpperCase(),
+    normalizedCountry,
+    normalizedState,
     normalizedCity: normalizeText(record.city),
     normalizedName: normalizeText(record.name),
     normalizedCategory: cleanString(record.category),
     normalizedProviders: providers,
+    normalizedOrigin,
+    hasGps,
   };
 }
 
@@ -165,21 +382,36 @@ export function filterAndSortIndexedRecords(
   const normalizedQuery = normalizeText(filters.query);
   const queryTokens = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : [];
   const queryDigits = digitsOnly(filters.query);
+  const targetCountry = cleanString(filters.country).toUpperCase();
   const targetState = cleanString(filters.state).toUpperCase();
   const targetProvider = cleanString(filters.provider);
   const targetCategory = cleanString(filters.category);
   const targetStatus = filters.status || 'all';
+  const targetOrigin = filters.origin || 'all';
+  const gpsOnly = Boolean(filters.gpsOnly);
 
   const matches: IndexedRecord[] = [];
 
   for (const item of indexed) {
-    if (filters.scope === 'priority' && !targetState) {
+    if (filters.scope === 'priority' && !targetState && !targetCountry) {
       if (priorityRankByCode[item.normalizedState] === undefined) {
         continue;
       }
     }
 
+    if (targetCountry && item.normalizedCountry !== targetCountry) {
+      continue;
+    }
+
     if (targetState && item.normalizedState !== targetState) {
+      continue;
+    }
+
+    if (targetOrigin !== 'all' && item.normalizedOrigin !== targetOrigin) {
+      continue;
+    }
+
+    if (gpsOnly && !item.hasGps) {
       continue;
     }
 
@@ -210,6 +442,12 @@ export function filterAndSortIndexedRecords(
   }
 
   matches.sort((a, b) => {
+    if (filters.sort === 'gps') {
+      if (a.hasGps !== b.hasGps) return a.hasGps ? -1 : 1;
+      const tierA = a.record.archive_tier ?? 0;
+      const tierB = b.record.archive_tier ?? 0;
+      if (tierA !== tierB) return tierA - tierB;
+    }
     if (filters.sort === 'name') {
       return a.normalizedName.localeCompare(b.normalizedName, 'es');
     }
@@ -222,6 +460,10 @@ export function filterAndSortIndexedRecords(
     const rankA = priorityRankByCode[a.normalizedState] ?? Number.MAX_SAFE_INTEGER;
     const rankB = priorityRankByCode[b.normalizedState] ?? Number.MAX_SAFE_INTEGER;
     if (rankA !== rankB) return rankA - rankB;
+    const tierA = a.record.archive_tier ?? 0;
+    const tierB = b.record.archive_tier ?? 0;
+    if (tierA !== tierB) return tierA - tierB;
+    if (a.hasGps !== b.hasGps) return a.hasGps ? -1 : 1;
     return (
       a.normalizedCity.localeCompare(b.normalizedCity, 'es') ||
       a.normalizedName.localeCompare(b.normalizedName, 'es')
@@ -284,6 +526,12 @@ export function buildCsvExport(records: DirectoryRecord[]): string {
     'Compañías de remesas',
     'Evidencia de remesas',
     'Teléfono publicado',
+    'Titular / Responsable',
+    'Origen',
+    'Fuente',
+    'Latitud',
+    'Longitud',
+    'Sitio web / Maps',
     'Nota del archivo aportado',
   ];
 
@@ -299,6 +547,12 @@ export function buildCsvExport(records: DirectoryRecord[]): string {
     getRecordProviders(record).join('; '),
     getRemittanceStatusLabel(record.remittance_status),
     record.phone || '',
+    record.owner || '',
+    getOriginDisplayLabel(record.origin),
+    record.drive_source || '',
+    record.lat != null ? String(record.lat) : '',
+    record.lng != null ? String(record.lng) : '',
+    record.website || record.profiles?.website || record.profiles?.google_maps || '',
     record.notes || '',
   ]);
 
@@ -306,16 +560,20 @@ export function buildCsvExport(records: DirectoryRecord[]): string {
 }
 
 export function extractUsStateCodeFromAddress(formattedAddress: string): string | null {
-  const match = formattedAddress.match(/,\s*([A-Z]{2})(?:\s+\d{5})?(?:,\s*(?:USA|United States|Estados Unidos|EE\.\s*UU\.))?/i);
+  const match = formattedAddress.match(
+    /,\s*([A-Z]{2})(?:\s+\d{5})?(?:,\s*(?:USA|United States|Estados Unidos|EE\.\s*UU\.))?/i
+  );
   if (!match) return null;
   const code = match[1].toUpperCase();
   return /^[A-Z]{2}$/.test(code) ? code : null;
 }
 
 export function extractCityFromAddress(formattedAddress: string): string | null {
-  const parts = formattedAddress.split(',').map((p) => p.trim()).filter(Boolean);
+  const parts = formattedAddress
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
   if (parts.length >= 3) {
-    // Typical US address: "Street, City, ST 12345, USA" OR "City, ST, USA"
     if (/\b[A-Z]{2}\b/.test(parts[parts.length - 2])) {
       return parts[parts.length - 3] || null;
     }
@@ -425,4 +683,3 @@ export function parseRecentSearchesJson(raw: string | null): RecentSearchEntry[]
     return [];
   }
 }
-

@@ -218,3 +218,103 @@ test('recent searches helpers deduplicate, cap length, remove items, and safely 
   assert.deepEqual(parseRecentSearchesJson('invalid-json{'), []);
 });
 
+test('v6 filters support country, origin, gpsOnly, owner search, and GPS sorting', async () => {
+  const { parseValidCoords, mergeProfileUrl } = await import('./directoryLogic');
+
+  assert.deepEqual(parseValidCoords(35.2271, -80.8431), { lat: 35.2271, lng: -80.8431 });
+  assert.equal(parseValidCoords(0, 0), null);
+  assert.equal(parseValidCoords('', ''), null);
+  assert.equal(parseValidCoords(95, -80), null);
+
+  const mergedProfiles = mergeProfileUrl(
+    mergeProfileUrl(undefined, 'https://example.com'),
+    'https://www.google.com/maps/search/?api=1&query=test'
+  );
+  assert.equal(mergedProfiles?.website, 'https://example.com');
+  assert.ok(mergedProfiles?.google_maps?.includes('google.com/maps'));
+
+  const v6Samples: DirectoryRecord[] = [
+    {
+      id: 'DRV-CA-1',
+      name: 'CHAPA FINANCIAL',
+      address: '720 WILLOWBROOK RD',
+      city: 'AIRDRIE',
+      state: 'AB',
+      postal_code: 'T4B 2Y9',
+      country: 'CA',
+      category: 'FINTRAC MSB',
+      providers: ['FINTRAC MSB'],
+      remittance_status: 'source_listed',
+      origin: 'drive',
+      owner: 'MARIA GONZALEZ',
+      lat: 51.2917,
+      lng: -114.0144,
+      has_gps: true,
+    },
+    {
+      id: 'GH-MX-1',
+      name: 'ENVIOS MONTERREY',
+      address: 'AV JUAREZ 100',
+      city: 'MONTERREY',
+      state: 'NLE',
+      postal_code: '64000',
+      country: 'MX',
+      category: 'Base Maestra GitHub',
+      providers: ['Western Union'],
+      remittance_status: 'source_listed',
+      origin: 'github',
+      has_gps: false,
+    },
+  ];
+  const v6Indexed = v6Samples.map(indexRecord);
+
+  // Filter by country CA
+  const caOnly = filterAndSortIndexedRecords(v6Indexed, {
+    query: '',
+    scope: 'all',
+    country: 'CA',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    origin: 'all',
+    gpsOnly: false,
+    sort: 'priority',
+  });
+  assert.equal(caOnly.length, 1);
+  assert.equal(caOnly[0].id, 'DRV-CA-1');
+
+  // Filter by origin github
+  const ghOnly = filterAndSortIndexedRecords(v6Indexed, {
+    query: '',
+    scope: 'all',
+    country: '',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    origin: 'github',
+    gpsOnly: false,
+    sort: 'priority',
+  });
+  assert.equal(ghOnly.length, 1);
+  assert.equal(ghOnly[0].id, 'GH-MX-1');
+
+  // Filter by gpsOnly and search by owner
+  const ownerMatch = filterAndSortIndexedRecords(v6Indexed, {
+    query: 'maria gonzalez',
+    scope: 'all',
+    country: '',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    origin: 'all',
+    gpsOnly: true,
+    sort: 'gps',
+  });
+  assert.equal(ownerMatch.length, 1);
+  assert.equal(ownerMatch[0].id, 'DRV-CA-1');
+});
+
+

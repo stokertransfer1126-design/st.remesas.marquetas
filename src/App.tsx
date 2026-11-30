@@ -5,11 +5,14 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  LayoutGrid,
+  List,
   RotateCcw,
 } from 'lucide-react';
 import { BusinessCard } from './components/BusinessCard';
 import { ConnectedMiniMap } from './components/ConnectedMiniMap';
 import { SourcesSection } from './components/SourcesSection';
+import { UltraMiniMap } from './components/UltraMiniMap';
 import {
   UnifiedSearchBar,
   type SelectedPlaceFocus,
@@ -18,38 +21,73 @@ import type {
   DirectoryFacets,
   DirectoryMetadata,
   DirectoryRecord,
+  DirectoryStats,
+  MapPoint,
   PriorityStateConfig,
+  RecordOrigin,
   ResolvedLocation,
   SearchApiResponse,
   SearchFilters,
 } from './types/directory';
 import {
   buildCsvExport,
+  buildFullAddress,
   DEFAULT_PRIORITY_STATES,
   extractCityFromAddress,
   extractUsStateCodeFromAddress,
+  getOriginDisplayLabel,
 } from './utils/directoryLogic';
+import {
+  exportDirectoryRecords,
+  fetchMapPoints as fetchMapPointsClient,
+  fetchMapsApiKey,
+  geocodeRecordClient,
+  resyncDirectory,
+  searchDirectory,
+  subscribeStaticHydration,
+  type StaticHydrationStatus,
+} from './services/directoryClient';
 
 const INITIAL_FILTERS: SearchFilters = {
   query: '',
-  scope: 'priority',
+  scope: 'all',
+  country: '',
   state: '',
   provider: '',
   category: '',
   status: 'all',
+  origin: 'all',
+  gpsOnly: false,
   sort: 'priority',
 };
 
 const EMPTY_FACETS: DirectoryFacets = {
+  countries: [],
   states: [],
   providers: [],
   categories: [],
+  origins: [],
 };
 
-const PAGE_SIZE = 12;
+const EMPTY_STATS: DirectoryStats = {
+  totalAll: 0,
+  totalPriority: 0,
+  totalWithGps: 0,
+  totalEnriched: 0,
+  totalVercel: 0,
+  totalDriveExclusive: 0,
+  totalGithubExclusive: 0,
+  sourcesIntegrated: 49,
+  rawRowsScanned: 304295,
+  shardCount: 93,
+  generatedAt: '',
+};
+
+const PAGE_SIZE = 16;
 
 function getInitialEnvMapsKey(): string {
-  const envKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
+  const envKey =
+    (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
   if (!envKey || envKey === 'MY_GOOGLE_MAPS_API_KEY') return '';
   return envKey.trim();
 }
@@ -58,20 +96,20 @@ function getInitialFiltersFromUrl(): SearchFilters {
   if (typeof window === 'undefined') return INITIAL_FILTERS;
   const params = new URLSearchParams(window.location.search);
   const query = (params.get('q') || '').trim();
+  const country = (params.get('country') || '').trim().toUpperCase();
   const state = (params.get('state') || '').trim().toUpperCase();
   const provider = (params.get('provider') || '').trim();
   const category = (params.get('category') || '').trim();
   const rawScope = params.get('scope');
   const rawStatus = params.get('status');
+  const rawOrigin = params.get('origin');
   const rawSort = params.get('sort');
-
-  const isPriorityState =
-    !state || DEFAULT_PRIORITY_STATES.some((s) => s.code === state);
+  const rawGps = params.get('gps');
 
   return {
     query,
-    scope:
-      rawScope === 'all' || (!isPriorityState && state) ? 'all' : 'priority',
+    scope: rawScope === 'priority' ? 'priority' : 'all',
+    country,
     state,
     provider,
     category,
@@ -79,26 +117,40 @@ function getInitialFiltersFromUrl(): SearchFilters {
       rawStatus === 'source_listed' || rawStatus === 'pending'
         ? rawStatus
         : 'all',
-    sort: rawSort === 'name' || rawSort === 'city' ? rawSort : 'priority',
+    origin:
+      rawOrigin === 'vercel' ||
+      rawOrigin === 'both' ||
+      rawOrigin === 'drive' ||
+      rawOrigin === 'github'
+        ? rawOrigin
+        : 'all',
+    gpsOnly: rawGps === '1' || rawGps === 'true',
+    sort:
+      rawSort === 'name' || rawSort === 'city' || rawSort === 'gps'
+        ? rawSort
+        : 'priority',
   };
 }
 
 export default function App() {
   const [mapsApiKey, setMapsApiKey] = useState<string>(getInitialEnvMapsKey);
-  const [configLoaded, setConfigLoaded] = useState<boolean>(
-    Boolean(getInitialEnvMapsKey())
-  );
+  const [mapEngine, setMapEngine] = useState<'ultra' | 'google'>('ultra');
   const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [staticHydration, setStaticHydration] =
+    useState<StaticHydrationStatus | null>(null);
 
   const [filters, setFilters] = useState<SearchFilters>(getInitialFiltersFromUrl);
   const [page, setPage] = useState(1);
+  const [density, setDensity] = useState<'cards' | 'rows'>('cards');
 
   const [items, setItems] = useState<DirectoryRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPriority, setTotalPriority] = useState(0);
   const [totalAll, setTotalAll] = useState(0);
+  const [totalWithGps, setTotalWithGps] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [facets, setFacets] = useState<DirectoryFacets>(EMPTY_FACETS);
+  const [stats, setStats] = useState<DirectoryStats>(EMPTY_STATS);
   const [priorityStates, setPriorityStates] = useState<PriorityStateConfig[]>(
     DEFAULT_PRIORITY_STATES
   );
@@ -113,6 +165,8 @@ export default function App() {
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   // Connected mini-map state
+  const [mapPoints, setMapPoints] = useState<MapPoint[]>([]);
+  const [totalGpsMatching, setTotalGpsMatching] = useState(0);
   const [recordsById, setRecordsById] = useState<Record<string, DirectoryRecord>>({});
   const [resolvedById, setResolvedById] = useState<Record<string, ResolvedLocation>>({});
   const [selectedRecord, setSelectedRecord] = useState<DirectoryRecord | null>(null);
@@ -128,26 +182,31 @@ export default function App() {
   const [routeTarget, setRouteTarget] = useState<DirectoryRecord | null>(null);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
 
-  const autoLocatedInitialRef = useRef(false);
   const resolvedRef = useRef(resolvedById);
   resolvedRef.current = resolvedById;
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
-  // Listen to global Demo Key quota events (Section 8 Case A)
   useEffect(() => {
     const onQuotaExceeded = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  // Keep browser URL query parameters, document title, and canonical URL synced for easy sharing & SEO
+  // Keep browser URL query parameters & document title synced for sharing & SEO
   useEffect(() => {
     const params = new URLSearchParams();
     if (filters.query.trim()) params.set('q', filters.query.trim());
+    if (filters.country) params.set('country', filters.country);
     if (filters.state) params.set('state', filters.state);
     if (filters.provider) params.set('provider', filters.provider);
     if (filters.category) params.set('category', filters.category);
-    if (filters.scope !== 'priority') params.set('scope', filters.scope);
+    if (filters.scope !== 'all') params.set('scope', filters.scope);
     if (filters.status !== 'all') params.set('status', filters.status);
+    if (filters.origin && filters.origin !== 'all') params.set('origin', filters.origin);
+    if (filters.gpsOnly) params.set('gps', '1');
     if (filters.sort !== 'priority') params.set('sort', filters.sort);
 
     const searchStr = params.toString();
@@ -159,73 +218,48 @@ export default function App() {
     const titleParts: string[] = [];
     if (filters.query.trim()) titleParts.push(filters.query.trim());
     if (filters.state) titleParts.push(filters.state);
+    else if (filters.country) titleParts.push(filters.country);
     if (filters.provider) titleParts.push(filters.provider);
     document.title =
       titleParts.length > 0
-        ? `${titleParts.join(' · ')} — ST Remesas · Buscador y Minimapa`
-        : 'ST Remesas · Buscador y Minimapa';
-
-    const canonicalEl = document.querySelector<HTMLLinkElement>(
-      'link[rel="canonical"]'
-    );
-    if (canonicalEl) {
-      canonicalEl.href = window.location.origin + nextRelativeUrl;
-    }
+        ? `${titleParts.join(' · ')} — ST Remesas · Directorio y Minimapa`
+        : 'ST Remesas · Directorio Unificado y Minimapa Ultra v6';
   }, [filters]);
 
-  // Fetch server-side Maps config if VITE_GOOGLE_MAPS_API_KEY wasn't bundled directly
+  // Fetch optional Google Maps config (returns empty in static GitHub Pages mode)
   useEffect(() => {
-    if (mapsApiKey) {
-      setConfigLoaded(true);
-      return;
-    }
+    if (mapsApiKey) return;
     let cancelled = false;
-    fetch('/api/maps/config')
-      .then((r) => (r.ok ? r.json() : { apiKey: '' }))
-      .then((data: { apiKey?: string }) => {
-        if (cancelled) return;
-        if (data.apiKey) setMapsApiKey(data.apiKey);
-        setConfigLoaded(true);
+    fetchMapsApiKey()
+      .then((apiKey) => {
+        if (!cancelled && apiKey) setMapsApiKey(apiKey);
       })
       .catch(() => {
-        if (!cancelled) setConfigLoaded(true);
+        // Ultra Leaflet engine works without Google Maps key
       });
     return () => {
       cancelled = true;
     };
   }, [mapsApiKey]);
 
-  // Fetch live filtered records from Express proxy connected to st-remesas.vercel.app
+  // Fetch unified filtered directory page (Express API locally or Static Ultra v6 engine on GitHub Pages)
   const fetchDirectoryPage = useCallback(
     async (activeFilters: SearchFilters, activePage: number) => {
       setIsLoadingDirectory(true);
       setDirectoryError(null);
 
       try {
-        const params = new URLSearchParams({
-          q: activeFilters.query.trim(),
-          scope: activeFilters.scope,
-          state: activeFilters.state,
-          provider: activeFilters.provider,
-          category: activeFilters.category,
-          status: activeFilters.status,
-          sort: activeFilters.sort,
-          page: String(activePage),
-          limit: String(PAGE_SIZE),
-        });
+        const data = await searchDirectory(activeFilters, activePage, PAGE_SIZE);
+        const pageItems = data.items || [];
 
-        const res = await fetch(`/api/st-remesas/search?${params.toString()}`);
-        if (!res.ok) {
-          throw new Error(`Error del directorio (${res.status})`);
-        }
-        const data = (await res.json()) as SearchApiResponse;
-
-        setItems(data.items || []);
+        setItems(pageItems);
         setTotal(data.total || 0);
         setTotalPriority(data.totalPriority || 0);
         setTotalAll(data.totalAll || 0);
+        setTotalWithGps(data.totalWithGps || 0);
         setTotalPages(data.totalPages || 1);
         setFacets(data.facets || EMPTY_FACETS);
+        if (data.stats) setStats(data.stats);
         if (Array.isArray(data.priorityStates) && data.priorityStates.length > 0) {
           setPriorityStates(data.priorityStates);
         }
@@ -235,16 +269,40 @@ export default function App() {
 
         setRecordsById((prev) => {
           const next = { ...prev };
-          for (const rec of data.items || []) {
+          for (const rec of pageItems) {
             next[rec.id] = rec;
           }
           return next;
+        });
+
+        // Instantly hydrate exact GPS coordinates for all visible page records (0 ms)
+        setResolvedById((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const rec of pageItems) {
+            if (rec.lat != null && rec.lng != null && !next[rec.id]) {
+              next[rec.id] = {
+                id: rec.id,
+                lat: rec.lat,
+                lng: rec.lng,
+                formattedAddress: buildFullAddress(rec),
+                displayName: rec.name,
+                googleMapsURI:
+                  rec.profiles?.google_maps ||
+                  `https://www.google.com/maps/search/?api=1&query=${rec.lat},${rec.lng}`,
+                source: 'exact_gps',
+                resolvedAt: Date.now(),
+              };
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
         });
       } catch (err) {
         setDirectoryError(
           err instanceof Error
             ? err.message
-            : 'No fue posible conectar con ST Remesas.'
+            : 'No fue posible conectar con el directorio unificado ST Remesas.'
         );
       } finally {
         setIsLoadingDirectory(false);
@@ -253,17 +311,55 @@ export default function App() {
     []
   );
 
+  // Fetch up to 350 regional GPS pins matching the current filters (0 ms instant map layer)
+  const fetchMapPoints = useCallback(async (activeFilters: SearchFilters) => {
+    try {
+      const data = await fetchMapPointsClient(activeFilters, 350);
+      setMapPoints(data.points || []);
+      setTotalGpsMatching(data.totalGpsMatching || 0);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  // Refresh results & counts smoothly as static shards stream in on GitHub Pages
+  useEffect(() => {
+    let lastRefreshedShards = -1;
+    return subscribeStaticHydration((status) => {
+      setStaticHydration(status);
+      const shouldRefresh =
+        status.complete ||
+        status.shardsLoaded - lastRefreshedShards >= 16;
+      if (shouldRefresh && status.shardsLoaded > 0) {
+        lastRefreshedShards = status.shardsLoaded;
+        void fetchDirectoryPage(filtersRef.current, pageRef.current);
+        void fetchMapPoints(filtersRef.current);
+      }
+    });
+  }, [fetchDirectoryPage, fetchMapPoints]);
+
   // Debounced live search query effect
   useEffect(() => {
     const timer = setTimeout(() => {
       void fetchDirectoryPage(filters, page);
-    }, 140);
+    }, 120);
     return () => clearTimeout(timer);
   }, [filters, page, fetchDirectoryPage]);
 
-  // Resolve exact coordinates for a ST Remesas business via server-side Google Geocoding proxy
+  // Refresh regional GPS layer whenever filters change (not on page change)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchMapPoints(filters);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [filters, fetchMapPoints]);
+
+  // Locate a business on the map: instant 0 ms if GPS exists, otherwise geocode (Google or Nominatim)
   const locateRecord = useCallback(
-    async (record: DirectoryRecord, selectOnComplete = true): Promise<ResolvedLocation | null> => {
+    async (
+      record: DirectoryRecord,
+      selectOnComplete = true
+    ): Promise<ResolvedLocation | null> => {
       setRecordsById((prev) => ({ ...prev, [record.id]: record }));
 
       const existing = resolvedRef.current[record.id];
@@ -275,6 +371,27 @@ export default function App() {
         return existing;
       }
 
+      if (record.lat != null && record.lng != null) {
+        const instant: ResolvedLocation = {
+          id: record.id,
+          lat: record.lat,
+          lng: record.lng,
+          formattedAddress: buildFullAddress(record),
+          displayName: record.name,
+          googleMapsURI:
+            record.profiles?.google_maps ||
+            `https://www.google.com/maps/search/?api=1&query=${record.lat},${record.lng}`,
+          source: 'exact_gps',
+          resolvedAt: Date.now(),
+        };
+        setResolvedById((prev) => ({ ...prev, [record.id]: instant }));
+        if (selectOnComplete) {
+          setSelectedRecord(record);
+          setMapNotice(null);
+        }
+        return instant;
+      }
+
       if (selectOnComplete) {
         setSelectedRecord(record);
         setLocatingRecordId(record.id);
@@ -282,29 +399,17 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/maps/geocode', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ record }),
-        });
+        const payload = await geocodeRecordClient(record);
 
-        const payload = (await res.json().catch(() => ({}))) as {
-          location?: ResolvedLocation;
-          error?: string;
-          quotaExceeded?: boolean;
-        };
-
-        if (res.status === 429 || payload.quotaExceeded) {
+        if (payload.quotaExceeded) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
           if (selectOnComplete) {
-            setMapNotice(
-              'Se alcanzó el límite de consultas de Google Maps Platform por hoy.'
-            );
+            setMapNotice('Se alcanzó el límite de consultas de geocodificación.');
           }
           return null;
         }
 
-        if (!res.ok || !payload.location) {
+        if (!payload.location) {
           if (selectOnComplete) {
             setMapNotice(
               payload.error ||
@@ -323,7 +428,7 @@ export default function App() {
         return resolved;
       } catch {
         if (selectOnComplete) {
-          setMapNotice('Error de red al resolver la dirección en Google Maps.');
+          setMapNotice('Error de red al consultar coordenadas.');
         }
         return null;
       } finally {
@@ -335,24 +440,10 @@ export default function App() {
     []
   );
 
-  // Automatically resolve the very first featured business once when Maps + directory are ready (1 API call)
-  useEffect(() => {
-    if (
-      autoLocatedInitialRef.current ||
-      !mapsApiKey ||
-      items.length === 0 ||
-      isLoadingDirectory
-    ) {
-      return;
-    }
-    autoLocatedInitialRef.current = true;
-    void locateRecord(items[0], true);
-  }, [mapsApiKey, items, isLoadingDirectory, locateRecord]);
-
   const handleBatchLocateVisible = useCallback(async () => {
     const candidates = items
-      .filter((item) => !resolvedRef.current[item.id])
-      .slice(0, 5);
+      .filter((item) => !resolvedRef.current[item.id] && item.lat == null)
+      .slice(0, 6);
     if (candidates.length === 0) return;
 
     setIsBatchLocating(true);
@@ -397,7 +488,7 @@ export default function App() {
       },
       () => {
         setMapNotice(
-          'No se pudo obtener tu ubicación actual. Puedes buscar una ciudad o código postal en el buscador.'
+          'No se pudo obtener tu ubicación actual. Puedes buscar cualquier ciudad o código postal en el buscador.'
         );
         setIsLocatingUser(false);
       },
@@ -425,14 +516,14 @@ export default function App() {
             () => {
               setIsLocatingUser(false);
               setMapNotice(
-                'Activa «Mi ubicación» o selecciona una zona en Google Maps para trazar la ruta hasta este negocio.'
+                'Activa «Mi ubicación» para calcular la ruta en tiempo real hasta este negocio.'
               );
             },
             { timeout: 6000 }
           );
         } else {
           setMapNotice(
-            'Selecciona primero un punto de partida en el buscador para trazar la ruta.'
+            'Activa «Mi ubicación» para trazar la ruta hasta este negocio.'
           );
         }
         return;
@@ -453,33 +544,28 @@ export default function App() {
     setFilters(INITIAL_FILTERS);
     setPage(1);
     setPlaceFocus(null);
+    setSelectedRecord(null);
     setRouteTarget(null);
     setExportNotice(null);
+    setMapNotice(null);
   }, []);
 
-  const handleSelectGooglePlace = useCallback(
-    (focus: SelectedPlaceFocus) => {
-      setPlaceFocus(focus);
-      setSelectedRecord(null);
-      setRouteTarget(null);
+  const handleSelectGooglePlace = useCallback((focus: SelectedPlaceFocus) => {
+    setPlaceFocus(focus);
+    setSelectedRecord(null);
+    setRouteTarget(null);
 
-      // Intelligently sync ST Remesas directory filters with the chosen Google Maps location
-      const stateCode = extractUsStateCodeFromAddress(focus.formattedAddress);
-      const city = extractCityFromAddress(focus.formattedAddress);
-      const isPriority = stateCode
-        ? priorityStates.some((st) => st.code === stateCode)
-        : false;
+    const stateCode = extractUsStateCodeFromAddress(focus.formattedAddress);
+    const city = extractCityFromAddress(focus.formattedAddress);
 
-      setFilters((prev) => ({
-        ...prev,
-        query: city || focus.label,
-        state: stateCode || prev.state,
-        scope: stateCode && !isPriority ? 'all' : stateCode ? 'priority' : 'all',
-      }));
-      setPage(1);
-    },
-    [priorityStates]
-  );
+    setFilters((prev) => ({
+      ...prev,
+      query: city || focus.label,
+      state: stateCode || prev.state,
+      scope: 'all',
+    }));
+    setPage(1);
+  }, []);
 
   const handleSelectRecordFromMapOrDropdown = useCallback(
     (record: DirectoryRecord) => {
@@ -492,22 +578,50 @@ export default function App() {
     [locateRecord]
   );
 
+  const handleSelectMapPoint = useCallback((point: MapPoint) => {
+    const rec: DirectoryRecord = {
+      id: point.id,
+      name: point.name,
+      address: point.address,
+      city: point.city,
+      state: point.state,
+      postal_code: point.postal_code,
+      country: point.country,
+      phone: point.phone,
+      owner: point.owner,
+      website: point.website,
+      category: point.category,
+      providers: point.providers,
+      remittance_status: point.remittance_status,
+      origin: point.origin,
+      origin_label: getOriginDisplayLabel(point.origin),
+      lat: point.lat,
+      lng: point.lng,
+      has_gps: true,
+    };
+
+    const loc: ResolvedLocation = {
+      id: point.id,
+      lat: point.lat,
+      lng: point.lng,
+      formattedAddress: buildFullAddress(rec),
+      displayName: point.name,
+      googleMapsURI: `https://www.google.com/maps/search/?api=1&query=${point.lat},${point.lng}`,
+      source: 'exact_gps',
+      resolvedAt: Date.now(),
+    };
+
+    setRecordsById((prev) => ({ ...prev, [rec.id]: prev[rec.id] || rec }));
+    setResolvedById((prev) => ({ ...prev, [rec.id]: loc }));
+    setSelectedRecord(rec);
+    setMapNotice(null);
+  }, []);
+
   const handleExportCsv = useCallback(async () => {
     setIsExporting(true);
     setExportNotice(null);
     try {
-      const params = new URLSearchParams({
-        q: filters.query.trim(),
-        scope: filters.scope,
-        state: filters.state,
-        provider: filters.provider,
-        category: filters.category,
-        status: filters.status,
-        sort: filters.sort,
-      });
-      const res = await fetch(`/api/st-remesas/export?${params.toString()}`);
-      if (!res.ok) throw new Error('Error al exportar');
-      const data = (await res.json()) as { records: DirectoryRecord[]; total: number };
+      const data = await exportDirectoryRecords(filters, 15000);
       if (!data.records?.length) {
         setExportNotice('No hay registros para exportar con los filtros actuales.');
         return;
@@ -519,13 +633,15 @@ export default function App() {
       );
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'st-remesas-filtrados.csv';
+      link.download = 'st-remesas-unificado-v6.csv';
       document.body.appendChild(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setExportNotice(
-        `Se exportaron ${data.records.length.toLocaleString('es-ES')} registros.`
+        data.truncated
+          ? `Exportados los primeros ${data.records.length.toLocaleString('es-MX')} de ${data.total.toLocaleString('es-MX')} registros.`
+          : `Se exportaron ${data.records.length.toLocaleString('es-MX')} registros.`
       );
     } catch {
       setExportNotice('No se pudo generar el archivo CSV.');
@@ -537,59 +653,84 @@ export default function App() {
   const handleResync = useCallback(async () => {
     setIsSyncing(true);
     try {
-      const res = await fetch('/api/st-remesas/sync', { method: 'POST' });
-      if (res.ok) {
-        await fetchDirectoryPage(filters, page);
-      }
+      await resyncDirectory();
+      await Promise.all([
+        fetchDirectoryPage(filters, page),
+        fetchMapPoints(filters),
+      ]);
     } finally {
       setIsSyncing(false);
     }
-  }, [fetchDirectoryPage, filters, page]);
+  }, [fetchDirectoryPage, fetchMapPoints, filters, page]);
 
   const showingFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const showingTo = Math.min(total, page * PAGE_SIZE);
 
   const workspaceContent = useMemo(
     () => (
-      <div className="mx-auto max-w-[1400px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
-        {/* Compact Editorial Intro Strip */}
-        <section className="mb-5 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
+        {/* Editorial Intro + Clean Inline Dataset Telemetry */}
+        <section className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium text-amber-300/90">
-              Conectado en vivo con st-remesas.vercel.app · Estados Unidos y Canadá
+            <p className="text-xs font-medium text-teal-300/90">
+              Catálogo unificado Ultra v6 · Vercel en vivo + Google Drive + Base
+              Maestra GitHub
             </p>
-            <h1 className="mt-1.5 text-2xl font-bold tracking-[-0.015em] text-white sm:text-3xl [text-wrap:balance]">
-              Buscador de negocios y{' '}
-              <span className="text-cyan-400">minimapa en tiempo real</span>
+            <h1 className="mt-1.5 text-2xl font-bold tracking-[-0.02em] text-white sm:text-3xl [text-wrap:balance]">
+              Directorio integral de remesas y{' '}
+              <span className="text-teal-300">minimapa cartográfico</span>
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 tabular-nums">
-            <span>
-              <strong className="font-mono font-semibold text-slate-100">
-                {totalPriority.toLocaleString('es-MX')}
-              </strong>{' '}
-              en 4 estados prioritarios
-            </span>
-            <span aria-hidden="true" className="text-slate-700">
-              ·
-            </span>
-            <span>
-              <strong className="font-mono font-semibold text-slate-100">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-800/70 pt-3 text-xs text-slate-400 tabular-nums lg:border-t-0 lg:pt-0">
+            <div>
+              <span className="block font-mono text-base font-semibold text-white">
                 {totalAll.toLocaleString('es-MX')}
-              </strong>{' '}
-              fichas en la base
-            </span>
+              </span>
+              <span className="text-[11px] text-slate-400">
+                registros totales
+              </span>
+            </div>
+            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div>
+              <span className="block font-mono text-base font-semibold text-emerald-300">
+                {stats.totalWithGps.toLocaleString('es-MX')}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                con GPS exacto
+              </span>
+            </div>
+            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div>
+              <span className="block font-mono text-base font-semibold text-amber-300">
+                {stats.totalEnriched.toLocaleString('es-MX')}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                fichas cruzadas
+              </span>
+            </div>
+            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div>
+              <span className="block font-mono text-base font-semibold text-sky-300">
+                {stats.shardCount}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                shards estatales
+              </span>
+            </div>
           </div>
         </section>
 
-        {/* Customized Unified Search Bar + Filters */}
+        {/* Command Search & Precision Filter Dock */}
         <UnifiedSearchBar
           filters={filters}
           onFiltersChange={handleFiltersChange}
           onResetFilters={handleResetFilters}
           priorityStates={priorityStates}
           facets={facets}
+          totalAll={totalAll}
+          totalPriority={totalPriority}
+          totalWithGps={stats.totalWithGps || totalWithGps}
           quickMatches={items}
           onSelectRecord={handleSelectRecordFromMapOrDropdown}
           onSelectGooglePlace={handleSelectGooglePlace}
@@ -598,15 +739,15 @@ export default function App() {
           mapsAvailable={Boolean(mapsApiKey)}
         />
 
-        {/* Connected Split Workspace (or Expanded Map on Top) */}
+        {/* Connected Split Workspace */}
         <div
           className={`mt-6 grid grid-cols-1 gap-6 ${
             isMapExpanded
               ? ''
-              : 'lg:grid-cols-[minmax(0,1.08fr)_minmax(420px,0.92fr)] lg:items-start'
+              : 'lg:grid-cols-[minmax(0,1.06fr)_minmax(440px,0.94fr)] lg:items-start'
           }`}
         >
-          {/* Connected Mini-Map: Sticky right on desktop split, top full-width when expanded */}
+          {/* Sticky Interactive Mini-Map Column */}
           <div
             className={
               isMapExpanded
@@ -614,14 +755,53 @@ export default function App() {
                 : 'order-1 lg:order-2 lg:sticky lg:top-20'
             }
           >
-            {mapsApiKey ? (
-              <ConnectedMiniMap
+            {mapEngine === 'google' && mapsApiKey ? (
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setMapEngine('ultra')}
+                    className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-[#0d131d] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
+                  >
+                    Volver a Minimapa Cartográfico (capa 500 GPS)
+                  </button>
+                </div>
+                <ConnectedMiniMap
+                  recordsById={recordsById}
+                  resolvedById={resolvedById}
+                  visibleRecords={items}
+                  selectedRecord={selectedRecord}
+                  hoveredRecordId={hoveredRecordId}
+                  onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                  onHoverRecord={setHoveredRecordId}
+                  onBatchLocateVisible={() => void handleBatchLocateVisible()}
+                  isBatchLocating={isBatchLocating}
+                  locatingRecordId={locatingRecordId}
+                  placeFocus={placeFocus}
+                  onClearPlaceFocus={() => setPlaceFocus(null)}
+                  userLocation={userLocation}
+                  onRequestMyLocation={handleRequestMyLocation}
+                  activeStateCode={filters.state}
+                  activeScope={filters.scope}
+                  isExpanded={isMapExpanded}
+                  onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
+                  routeTarget={routeTarget}
+                  onStartRoute={(rec) => void handleStartRoute(rec)}
+                  onClearRoute={() => setRouteTarget(null)}
+                  mapNotice={mapNotice}
+                />
+              </div>
+            ) : (
+              <UltraMiniMap
                 recordsById={recordsById}
                 resolvedById={resolvedById}
                 visibleRecords={items}
+                mapPoints={mapPoints}
+                totalGpsMatching={totalGpsMatching}
                 selectedRecord={selectedRecord}
                 hoveredRecordId={hoveredRecordId}
                 onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                onSelectMapPoint={handleSelectMapPoint}
                 onHoverRecord={setHoveredRecordId}
                 onBatchLocateVisible={() => void handleBatchLocateVisible()}
                 isBatchLocating={isBatchLocating}
@@ -630,6 +810,7 @@ export default function App() {
                 onClearPlaceFocus={() => setPlaceFocus(null)}
                 userLocation={userLocation}
                 onRequestMyLocation={handleRequestMyLocation}
+                activeCountryCode={filters.country || ''}
                 activeStateCode={filters.state}
                 activeScope={filters.scope}
                 isExpanded={isMapExpanded}
@@ -638,46 +819,77 @@ export default function App() {
                 onStartRoute={(rec) => void handleStartRoute(rec)}
                 onClearRoute={() => setRouteTarget(null)}
                 mapNotice={mapNotice}
+                googleMapsAvailable={Boolean(mapsApiKey)}
+                onSwitchToGoogleMaps={() => setMapEngine('google')}
               />
-            ) : (
-              <section
-                id="minimapa"
-                className="flex h-[420px] flex-col items-center justify-center rounded-2xl border border-slate-800/90 bg-[#0e141c] p-6 text-center"
-              >
-                <p className="text-sm font-medium text-slate-200">
-                  {configLoaded
-                    ? 'Google Maps Platform no está configurado todavía'
-                    : 'Inicializando Google Maps Platform…'}
-                </p>
-                <p className="mt-1 max-w-sm text-xs text-slate-400">
-                  Habilita tu clave de Google Maps Platform para visualizar el
-                  minimapa interactivo y las rutas en tiempo real.
-                </p>
-              </section>
             )}
           </div>
 
-          {/* Left Column: Live ST Remesas Directory Results */}
+          {/* Left Column: Unified ST Remesas Directory Results */}
           <div className={isMapExpanded ? 'order-2' : 'order-2 lg:order-1'}>
+            {/* Results Toolbar + Density Switch */}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <div role="status" aria-live="polite" className="tabular-nums">
                 {isLoadingDirectory ? (
-                  <span>Consultando ST Remesas…</span>
+                  <span>Consultando catálogo unificado…</span>
                 ) : total > 0 ? (
                   <span>
-                    <strong className="font-mono font-semibold text-slate-100">
+                    <strong className="font-mono font-semibold text-white">
                       {total.toLocaleString('es-MX')}
                     </strong>{' '}
-                    negocios encontrados · Mostrando {showingFrom}–{showingTo}
+                    coincidencias
+                    {totalWithGps > 0 ? (
+                      <span className="text-emerald-300/90">
+                        {' '}
+                        ({totalWithGps.toLocaleString('es-MX')} con GPS)
+                      </span>
+                    ) : null}{' '}
+                    · Mostrando {showingFrom.toLocaleString('es-MX')}–
+                    {showingTo.toLocaleString('es-MX')}
                   </span>
                 ) : (
-                  <span>0 negocios encontrados con estos filtros</span>
+                  <span>0 registros encontrados con los filtros actuales</span>
                 )}
               </div>
 
-              {exportNotice && (
-                <span className="text-cyan-300">{exportNotice}</span>
-              )}
+              <div className="flex items-center gap-2">
+                {exportNotice && (
+                  <span className="text-teal-300">{exportNotice}</span>
+                )}
+
+                <div
+                  role="group"
+                  aria-label="Densidad de resultados"
+                  className="inline-flex items-center rounded-lg border border-slate-800 bg-[#080d14] p-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setDensity('cards')}
+                    aria-pressed={density === 'cards'}
+                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                      density === 'cards'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span>Tarjetas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDensity('rows')}
+                    aria-pressed={density === 'rows'}
+                    className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                      density === 'rows'
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                    <span>Filas</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             {directoryError ? (
@@ -695,50 +907,44 @@ export default function App() {
                 </button>
               </div>
             ) : isLoadingDirectory && items.length === 0 ? (
-              <div className="space-y-3" aria-label="Cargando negocios">
-                {Array.from({ length: 5 }).map((_, idx) => (
+              <div className="space-y-3" aria-label="Cargando registros">
+                {Array.from({ length: 6 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className="h-36 animate-pulse rounded-2xl border border-slate-800/80 bg-[#0e141c]"
+                    className="h-32 animate-pulse rounded-2xl border border-slate-800/80 bg-[#0d131d]"
                   />
                 ))}
               </div>
             ) : items.length === 0 ? (
-              <div className="rounded-2xl border border-slate-800/90 bg-[#0e141c] p-8 text-center">
+              <div className="surface-card rounded-2xl p-8 text-center">
                 <h3 className="text-base font-semibold text-white">
                   Sin coincidencias en este filtro
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-400">
-                  Prueba ampliar el alcance a todo el directorio o limpia los
-                  filtros para ver todas las fichas de ST Remesas.
+                  Amplía el alcance a todo el catálogo de{' '}
+                  {totalAll.toLocaleString('es-MX')} fichas o limpia los filtros
+                  activos.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  {filters.scope === 'priority' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleFiltersChange({ scope: 'all', state: '' })
-                      }
-                      className="inline-flex h-9 items-center rounded-lg bg-cyan-500/20 px-4 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
-                    >
-                      Buscar en todo EE. UU.
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={handleResetFilters}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 px-4 text-xs font-medium text-slate-200 hover:border-slate-600"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-500/20 px-4 text-xs font-medium text-teal-200 hover:bg-teal-500/30"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Limpiar filtros</span>
+                    <span>Ver todos los registros</span>
                   </button>
                 </div>
               </div>
             ) : (
               <>
                 <div
-                  className={`grid grid-cols-1 gap-3 ${
-                    isMapExpanded ? 'md:grid-cols-2 xl:grid-cols-3' : ''
+                  className={`grid grid-cols-1 ${
+                    density === 'rows'
+                      ? 'gap-2'
+                      : isMapExpanded
+                        ? 'gap-3 md:grid-cols-2 xl:grid-cols-3'
+                        : 'gap-3'
                   }`}
                 >
                   {items.map((record) => (
@@ -748,6 +954,7 @@ export default function App() {
                       resolvedLocation={resolvedById[record.id]}
                       isSelected={selectedRecord?.id === record.id}
                       isLocating={locatingRecordId === record.id}
+                      density={density}
                       userLocation={userLocation}
                       onLocate={(rec) => void locateRecord(rec, true)}
                       onRoute={(rec) => void handleStartRoute(rec)}
@@ -760,27 +967,37 @@ export default function App() {
                 {totalPages > 1 && (
                   <nav
                     aria-label="Paginación de resultados"
-                    className="mt-5 flex items-center justify-between rounded-xl border border-slate-800/90 bg-[#0e141c] px-4 py-2.5"
+                    className="surface-card mt-5 flex items-center justify-between rounded-xl px-4 py-2.5"
                   >
                     <button
                       type="button"
                       disabled={page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#090d12] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+                      onClick={() => {
+                        setPage((p) => Math.max(1, p - 1));
+                        window.scrollTo({ top: 180, behavior: 'smooth' });
+                      }}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#080d14] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ChevronLeft className="h-4 w-4" />
                       <span>Anterior</span>
                     </button>
 
                     <span className="font-mono text-xs text-slate-400 tabular-nums">
-                      Página {page} de {totalPages.toLocaleString('es-ES')}
+                      Página{' '}
+                      <strong className="text-slate-100">
+                        {page.toLocaleString('es-MX')}
+                      </strong>{' '}
+                      de {totalPages.toLocaleString('es-MX')}
                     </span>
 
                     <button
                       type="button"
                       disabled={page >= totalPages}
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#090d12] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+                      onClick={() => {
+                        setPage((p) => Math.min(totalPages, p + 1));
+                        window.scrollTo({ top: 180, behavior: 'smooth' });
+                      }}
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#080d14] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <span>Siguiente</span>
                       <ChevronRight className="h-4 w-4" />
@@ -792,20 +1009,41 @@ export default function App() {
           </div>
         </div>
 
-        {/* Documentary Sources & Methodology */}
+        {/* Regional Coverage & Documentary Sources */}
         <SourcesSection
           metadata={metadata}
           sourceUrl={sourceUrl}
           syncedAt={syncedAt}
-          totalAll={totalAll}
+          stats={stats}
+          facets={facets}
+          onSelectCountry={(code) => {
+            handleFiltersChange({ scope: 'all', country: code, state: '' });
+            document
+              .getElementById('buscador')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onSelectProvider={(name) => {
+            handleFiltersChange({ scope: 'all', provider: name });
+            document
+              .getElementById('buscador')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onSelectOrigin={(origin: RecordOrigin) => {
+            handleFiltersChange({ scope: 'all', origin });
+            document
+              .getElementById('buscador')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
           onResync={() => void handleResync()}
           isSyncing={isSyncing}
         />
       </div>
     ),
     [
-      totalPriority,
       totalAll,
+      totalPriority,
+      totalWithGps,
+      stats,
       filters,
       handleFiltersChange,
       handleResetFilters,
@@ -818,8 +1056,11 @@ export default function App() {
       isLocatingUser,
       mapsApiKey,
       isMapExpanded,
+      mapEngine,
       recordsById,
       resolvedById,
+      mapPoints,
+      totalGpsMatching,
       selectedRecord,
       hoveredRecordId,
       handleBatchLocateVisible,
@@ -829,13 +1070,14 @@ export default function App() {
       userLocation,
       routeTarget,
       handleStartRoute,
+      handleSelectMapPoint,
       mapNotice,
-      configLoaded,
       isLoadingDirectory,
       total,
       showingFrom,
       showingTo,
       exportNotice,
+      density,
       directoryError,
       fetchDirectoryPage,
       page,
@@ -850,62 +1092,69 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-[#090d12] text-slate-100">
-      {/* Mandatory Demo Key Quota Banner (Section 8 Case A) */}
+    <div className="min-h-screen overflow-x-clip bg-[#070b11] text-slate-100">
       {quotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
+        <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 shadow-sm">
+          Google Maps Platform quota reached. El minimapa cartográfico Ultra v6
+          sigue operando con normalidad.
         </div>
       )}
 
-      {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-[#090d12]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1400px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#070b11]/92 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
           <a
             href="#buscador"
-            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
             <span
               aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/50 bg-gradient-to-br from-cyan-500/30 to-slate-900 font-mono text-xs font-semibold text-cyan-200"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-400/40 bg-teal-500/15 font-mono text-xs font-semibold text-teal-200"
             >
               ST
             </span>
             <span>ST Remesas</span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#0d131d] px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 tabular-nums">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  staticHydration && !staticHydration.complete
+                    ? 'animate-pulse bg-amber-400'
+                    : 'bg-emerald-400'
+                }`}
+              />
+              {staticHydration && !staticHydration.complete
+                ? `${totalAll.toLocaleString('es-MX')} · shards ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
+                : totalAll > 0
+                  ? totalAll.toLocaleString('es-MX')
+                  : 'Ultra v6'}
+            </span>
           </a>
 
-          {/* Zone 2: 4 Concise Single-Line Navigation Links */}
           <nav
             aria-label="Navegación principal"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
           >
             <a
               href="#buscador"
-              className="transition-colors hover:text-white whitespace-nowrap shrink-0"
+              className="transition-colors hover:text-white whitespace-nowrap"
             >
               Buscador
             </a>
             <a
               href="#minimapa"
-              className="transition-colors hover:text-white whitespace-nowrap shrink-0"
+              className="transition-colors hover:text-white whitespace-nowrap"
             >
               Minimapa
             </a>
             <a
+              href="#cobertura"
+              className="transition-colors hover:text-white whitespace-nowrap"
+            >
+              Cobertura
+            </a>
+            <a
               href="#fuentes"
-              className="transition-colors hover:text-white whitespace-nowrap shrink-0"
+              className="transition-colors hover:text-white whitespace-nowrap"
             >
               Fuentes
             </a>
@@ -913,20 +1162,19 @@ export default function App() {
               href="https://st-remesas.vercel.app"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 transition-colors hover:text-cyan-300 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 transition-colors hover:text-teal-300 whitespace-nowrap"
             >
               <span>Sitio original</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => void handleExportCsv()}
               disabled={isExporting || total === 0}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-cyan-400 px-4 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-400 px-4 text-xs font-semibold text-slate-950 transition-colors hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{isExporting ? 'Exportando…' : 'Exportar CSV'}</span>
@@ -951,17 +1199,19 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-800/80 py-6 text-xs text-slate-500">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <p>
-            <strong className="font-semibold text-slate-300">ST Remesas</strong>{' '}
-            · Directorio informativo conectado en tiempo real con Google Maps
-            Platform.
+            <strong className="font-semibold text-slate-300">
+              ST Remesas · Ultra v6
+            </strong>{' '}
+            · {totalAll.toLocaleString('es-MX')} registros unificados (Vercel +
+            Google Drive + Base Maestra GitHub).
           </p>
           <a
             href="#buscador"
             className="text-slate-400 transition-colors hover:text-white"
           >
-            Volver al buscador ↑
+            Volver arriba ↑
           </a>
         </div>
       </footer>

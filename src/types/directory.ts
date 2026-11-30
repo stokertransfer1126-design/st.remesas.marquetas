@@ -14,6 +14,16 @@ export interface EvidenceItem {
   note?: string;
 }
 
+export interface RecordProfiles {
+  website?: string;
+  google_maps?: string;
+  facebook?: string;
+  instagram?: string;
+  osm?: string;
+}
+
+export type RecordOrigin = 'vercel' | 'both' | 'drive' | 'github';
+
 export interface DirectoryRecord {
   id: string;
   source_ids?: string[];
@@ -38,6 +48,17 @@ export interface DirectoryRecord {
   evidence?: EvidenceItem[];
   lat?: number;
   lng?: number;
+  // Unified v6 Drive + GitHub enrichment fields
+  owner?: string;
+  website?: string;
+  profiles?: RecordProfiles;
+  origin?: RecordOrigin;
+  origin_label?: string;
+  drive_source?: string;
+  archive_tier?: 0 | 1 | 2;
+  provider_id?: string;
+  evidence_url?: string;
+  has_gps?: boolean;
 }
 
 export interface PriorityStateConfig {
@@ -58,18 +79,21 @@ export interface ResolvedLocation {
   userRatingCount?: number;
   googleMapsURI?: string;
   openNow?: boolean | null;
-  source: 'google_places' | 'google_geocoding';
+  source: 'exact_gps' | 'google_places' | 'google_geocoding' | 'osm_nominatim';
   resolvedAt: number;
 }
 
 export interface SearchFilters {
   query: string;
   scope: 'priority' | 'all';
+  country?: string;
   state: string;
   provider: string;
   category: string;
   status: 'all' | 'source_listed' | 'pending';
-  sort: 'priority' | 'name' | 'city';
+  origin?: 'all' | RecordOrigin;
+  gpsOnly?: boolean;
+  sort: 'priority' | 'gps' | 'name' | 'city';
 }
 
 export interface DirectoryMetadata {
@@ -80,9 +104,51 @@ export interface DirectoryMetadata {
 }
 
 export interface DirectoryFacets {
-  states: Array<{ code: string; count: number }>;
+  countries: Array<{ code: string; name: string; count: number }>;
+  states: Array<{ code: string; name: string; count: number }>;
   providers: Array<{ name: string; count: number }>;
   categories: Array<{ name: string; count: number }>;
+  origins: Array<{ code: RecordOrigin; label: string; count: number }>;
+}
+
+export interface DirectoryStats {
+  totalAll: number;
+  totalPriority: number;
+  totalWithGps: number;
+  totalEnriched: number;
+  totalVercel: number;
+  totalDriveExclusive: number;
+  totalGithubExclusive: number;
+  sourcesIntegrated: number;
+  rawRowsScanned: number;
+  shardCount: number;
+  generatedAt: string;
+}
+
+export interface TopCityEntry {
+  city: string;
+  state: string;
+  country: string;
+  count: number;
+}
+
+export interface MapPoint {
+  id: string;
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  country: string;
+  lat: number;
+  lng: number;
+  origin: RecordOrigin;
+  providers: string[];
+  category: string;
+  phone?: string;
+  owner?: string;
+  website?: string;
+  remittance_status: string;
 }
 
 export interface SearchApiResponse {
@@ -90,10 +156,13 @@ export interface SearchApiResponse {
   total: number;
   totalPriority: number;
   totalAll: number;
+  totalWithGps: number;
   page: number;
   pageSize: number;
   totalPages: number;
   facets: DirectoryFacets;
+  stats: DirectoryStats;
+  topCities: TopCityEntry[];
   priorityStates: PriorityStateConfig[];
   metadata: DirectoryMetadata;
   syncedAt: string;
