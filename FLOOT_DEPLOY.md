@@ -38,3 +38,8 @@ Crea la aplicación web "ST Remesas · Base Maestra y Minimapa Pro" consumiendo 
    ```
 2. En tu proyecto de `floot.com`, abre el menú del proyecto (arriba a la izquierda) -> **Get Code -> Sync to a folder…** y selecciona la carpeta clonada.
 3. Haz clic en **Publish** para desplegar la aplicación completa en `*.floot.app`.
+
+### Opción 3 (Conector MCP oficial de Floot)
+1. En tu cliente de IA (Claude, ChatGPT, Cursor) agrega un servidor MCP remoto (Streamable HTTP): `https://mcp.floot.com/mcp`
+2. Inicia sesión en Floot en la ventana que se abre (OAuth).
+3. Pide: "Crea el proyecto en Floot con el prompt de arriba y publícalo". La app lee los datos desde el CDN público de GitHub Pages (fallback automático en `directoryClient.ts`).
