@@ -1088,6 +1088,12 @@ export default function App() {
               .getElementById('buscador')
               ?.scrollIntoView({ behavior: 'smooth' });
           }}
+          onSelectState={(country, state) => {
+            handleFiltersChange({ scope: 'all', country, state });
+            document
+              .getElementById('buscador')
+              ?.scrollIntoView({ behavior: 'smooth' });
+          }}
           onSelectProvider={(name) => {
             handleFiltersChange({ scope: 'all', provider: name });
             document

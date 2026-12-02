@@ -1047,6 +1047,77 @@ def main():
             ])
             w.writerows(cruce_report_rows)
 
+    # -----------------------------------------------------------------------
+    # 9B. PADRONES GUBERNAMENTALES OFICIALES: NM (FID), FL (OFR) y AR (ASD)
+    # -----------------------------------------------------------------------
+    gov_json = os.path.join(S, "gov_nm_fl_ar_consolidated.json")
+    if os.path.exists(gov_json):
+        gov_payload = json.load(open(gov_json, encoding="utf-8"))
+        # Enrich existing Florida records with historical OFR FT2/FT3 phones & legal owners
+        for hr in gov_payload.get("fl_historical_enrichments") or []:
+            h_state = clean(hr.get("state")).upper() or "FL"
+            h_dba = clean(hr.get("dba_name"))
+            h_firm = valid_owner(hr.get("legal_name"))
+            h_name = h_dba or h_firm
+            h_phone = fmt_phone(hr.get("phone"))
+            h_addr = clean(hr.get("address_1"))
+            h_owner = h_firm if h_dba and h_firm and h_dba.lower() != h_firm.lower() else ""
+            ref = idx.find("", h_phone, h_name, h_state, address=h_addr)
+            if ref:
+                enrich(ref, owner=h_owner, phone=h_phone)
+                stats["gov_fl_historico_enriquecidos"] += 1
+
+        # Cross-match & consolidate active official NM, AR, FL locations
+        for loc in gov_payload.get("locations") or []:
+            st = clean(loc.get("state")).upper()
+            if not st or len(st) != 2:
+                continue
+            name = clean(loc.get("name"))
+            if not name:
+                continue
+            owner = valid_owner(loc.get("owner"))
+            phone = fmt_phone(loc.get("phone"))
+            addr = clean(loc.get("address"))
+            city = clean(loc.get("city"))
+            postal = clean(loc.get("postal_code"))
+            provs = [clean(p) for p in (loc.get("providers") or []) if clean(p)]
+            src = clean(loc.get("source")) or f"Gob_Oficial_{st}"
+            url = clean(loc.get("website"))
+            cat = clean(loc.get("category")) or f"Agente Autorizado ({st})"
+
+            ref = idx.find("", phone, name, st, address=addr)
+            if ref:
+                stats[f"gov_{st}_cruzados"] += 1
+                enrich(
+                    ref,
+                    owner=owner,
+                    phone=phone,
+                    website=url,
+                    providers=provs,
+                    address=addr,
+                    city=city,
+                    postal=postal,
+                    prefer_human_owner=True,
+                )
+                continue
+
+            gid = "GOB-" + hashlib.sha1(f"{st}|{name}|{addr}|{postal}".encode()).hexdigest()[:10].upper()
+            if st in ("NM", "AR") or phone or owner:
+                row_core = [
+                    gid, "US", st, city, name, addr, postal, phone,
+                    cat, provs, owner, src, "", "", url,
+                    "drive", "", f"PADRON_OFICIAL_{st}",
+                ]
+                core_rows.append(row_core)
+                idx.add(row_core, ("core", len(core_rows) - 1))
+            else:
+                row15 = [
+                    gid, "US", st, city, name, addr, postal, phone,
+                    cat, provs, owner, src, "", "", url,
+                ]
+                append_shard_row(f"US-{st}", row15)
+            stats[f"gov_{st}_nuevos"] += 1
+
     # 10. Catálogo comercial 417,496 (deduplicado contra todo el universo curado)
     pub = json.load(open(os.path.join(S, "pub_manifest.json"), encoding="utf-8"))
     cache = os.path.join(S, "commercial_cache")
@@ -1169,8 +1240,8 @@ def main():
     unified = len(core_rows) + len(drive["rows"]) + total_archive
     stats_out = dict(stats)
     stats_out.update({
-        "sources_integrated": 59,
-        "raw_rows_scanned": 304295 + 10987 + 956 + 77513 + 1218 + 417496 + 755 + 318,
+        "sources_integrated": 62,
+        "raw_rows_scanned": 304295 + 10987 + 956 + 77513 + 1218 + 417496 + 755 + 318 + 5094 + 8039 + 6163 + 42911,
         "core_total": len(core_rows),
         "core_with_owner": owners_core,
         "core_with_gps": gps_core,

@@ -4,11 +4,12 @@ Este repositorio ya está construido con la misma arquitectura full-stack (**Rea
 
 - **Sitio público activo:** https://stokertransfer1126-design.github.io/st.remesas.marquetas/
 - **Base Maestra consolidada (CDN público CORS):**
-  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/core-records.json` (11,110 registros núcleo + Base Maestra + cruce `contacts_054644`)
+  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/core-records.json` (11,365 registros núcleo + Base Maestra + cruce `contacts_054644` + padrones NM/FL/AR)
   - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/drive-records.json` (8,742 registros prioritarios Nivel 1)
-  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/drive-shards/manifest.json` (95 shards regionales -> 115,287 registros curados, **14,183 con propietario**)
-  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/commercial/manifest.json` (+403,357 registros comerciales -> **518,644 registros únicos totales**)
+  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/drive-shards/manifest.json` (95 shards regionales -> 115,812 registros curados, **16,679 con propietario**)
+  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/commercial/manifest.json` (+403,357 registros comerciales -> **519,169 registros únicos totales**)
   - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/cruce-contacts-base-maestra.csv` (bitácora auditable fila por fila del cruce `contacts_(1)_054644.xlsx` vs Base Maestra)
+  - `https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/gov-extractions/` (`nuevo_mexico_fid_delegados_oficial.csv`, `florida_ofr_remesas_aprobados_oficial.csv`, `arkansas_asd_delegados_oficial.csv`)
 
 ---
 
@@ -22,8 +23,8 @@ Dado que **Floot** no permite publicar desde una cuenta externa sin iniciar sesi
 
 ```text
 Crea la aplicación web "ST Remesas · Base Maestra y Minimapa Pro" consumiendo directamente los endpoints JSON públicos con CORS habilitado desde https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/:
-1. Carga al inicio `core-records.json` (campos: id, country, state, city, name, address, postal_code, phone, category, providers, owner, source, lat, lng, website, origin, evidence_url, qa), `drive-records.json` y `drive-shards/manifest.json` (cargando bajo demanda `drive-shards/<BUCKET>.json` y opcionalmente `commercial/manifest.json` + `commercial/<FILE>` para los 518,644 registros totales).
-2. Diseña una barra de búsqueda minimalista tipo command-bar oscura (#06090e) con atajo Cmd+K, pestañas por país (Todo, EE. UU., Canadá, México, Puerto Rico), filtro rápido "Propietarios 🤑💸💵" (14,183 registros con `owner`), filtro "GPS" y selector de orden.
+1. Carga al inicio `core-records.json` (campos: id, country, state, city, name, address, postal_code, phone, category, providers, owner, source, lat, lng, website, origin, evidence_url, qa), `drive-records.json` y `drive-shards/manifest.json` (cargando bajo demanda `drive-shards/<BUCKET>.json` y opcionalmente `commercial/manifest.json` + `commercial/<FILE>` para los 519,169 registros totales).
+2. Diseña una barra de búsqueda minimalista tipo command-bar oscura (#06090e) con atajo Cmd+K, pestañas por país (Todo, EE. UU., Canadá, México, Puerto Rico), filtro rápido "Propietarios 🤑💸💵" (16,679 registros con `owner`), filtro "GPS" y selector de orden.
 3. En cada tarjeta, fila y popup del mapa que tenga nombre de propietario (`owner`), muestra el nombre en color verde-lima luminiscente (#c6ff6b con text-shadow luminoso) acompañado de los emojis minimalistas 🤑💸💵.
 4. Integra un minimapa cartográfico interactivo con Leaflet (capas Nocturno, Satélite Esri, Relieve y Calles), clústeres inteligentes, mapa de calor térmico en Canvas, botón "Buscar en esta área", radar de proximidad (5/15/50 km) y trazado de rutas reales OSRM con distancia y tiempo.
 ```

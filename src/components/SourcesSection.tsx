@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import type {
   DirectoryFacets,
   DirectoryMetadata,
@@ -14,6 +14,7 @@ interface SourcesSectionProps {
   stats: DirectoryStats;
   facets: DirectoryFacets;
   onSelectCountry: (code: string) => void;
+  onSelectState?: (country: string, state: string) => void;
   onSelectProvider: (name: string) => void;
   onSelectOrigin: (origin: RecordOrigin) => void;
   onResync: () => void;
@@ -27,6 +28,7 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
   stats,
   facets,
   onSelectCountry,
+  onSelectState,
   onSelectProvider,
   onSelectOrigin,
   onResync,
@@ -250,8 +252,8 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
             <span className="font-mono text-slate-200 tabular-nums">
               {stats.rawRowsScanned.toLocaleString('es-MX')}
             </span>{' '}
-            filas crudas (Base Maestra USA, FinCEN, FINTRAC, SAM.gov, Google Drive y
-            catálogo comercial).
+            filas crudas (Base Maestra USA, NM FID, FL OFR, AR ASD, FinCEN, FINTRAC,
+            SAM.gov, Google Drive y catálogo comercial).
           </p>
         </div>
 
@@ -282,6 +284,82 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
             ubicaciones poseen coordenadas exactas para trazado instantáneo con
             clústeres espaciales, mapa térmico, búsqueda por área y rutas OSRM.
           </p>
+        </div>
+      </div>
+
+      {/* Official Government Extractions: NM, FL, AR */}
+      <div className="surface-card mt-5 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-300/90">
+              Padrones Gubernamentales Oficiales Consolidados
+            </p>
+            <h3 className="mt-0.5 text-sm font-semibold text-white">
+              Extracciones directas de reguladores estatales (Nuevo México · Florida · Arkansas)
+            </h3>
+          </div>
+          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+            25,740 registros regulatorios oficiales exportados
+          </span>
+        </div>
+
+        <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {[
+            {
+              code: 'NM',
+              title: 'Nuevo México · NM RLD (FID)',
+              detail: '5,094 delegados autorizados (PDF oficial 84 págs.)',
+              csvUrl: './data/gov-extractions/nuevo_mexico_fid_delegados_oficial.csv',
+            },
+            {
+              code: 'FL',
+              title: 'Florida · Office of Financial Regulation',
+              detail: '12,607 licencias FT2/FT3 y agencias aprobadas (49,074 filas OFR)',
+              csvUrl: './data/gov-extractions/florida_ofr_remesas_aprobados_oficial.csv',
+            },
+            {
+              code: 'AR',
+              title: 'Arkansas · Securities Department',
+              detail: '8,039 MSBs y delegados autorizados (XLS oficial sin EIN)',
+              csvUrl: './data/gov-extractions/arkansas_asd_delegados_oficial.csv',
+            },
+          ].map((item) => (
+            <div
+              key={item.code}
+              className="flex flex-col justify-between rounded-xl border border-slate-800/90 bg-[#070b11]/80 p-3.5"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">
+                    {item.title}
+                  </span>
+                  <span className="rounded-md border border-teal-500/30 bg-teal-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-300">
+                    US-{item.code}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">{item.detail}</p>
+              </div>
+              <div className="mt-3 flex items-center gap-2">
+                {onSelectState && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectState('US', item.code)}
+                    className="inline-flex h-7 items-center rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 text-[11px] font-medium text-slate-200 transition-colors hover:border-teal-400/60 hover:text-white"
+                  >
+                    Filtrar {item.code}
+                  </button>
+                )}
+                <a
+                  href={item.csvUrl}
+                  download
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-500/30 bg-teal-500/10 px-2.5 text-[11px] font-medium text-teal-200 transition-colors hover:bg-teal-500/20"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>CSV Oficial</span>
+                </a>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
