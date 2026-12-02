@@ -79,7 +79,7 @@ def clean(v) -> str:
     if v is None:
         return ""
     s = re.sub(r"\s+", " ", str(v).replace("\n", " ").strip())
-    return "" if s.lower() in ("none", "nan", "null") else s
+    return "" if s.lower() in ("none", "nan", "null", "n/a", "na", "-") else s
 
 
 def fmt_cell_id(v) -> str:
