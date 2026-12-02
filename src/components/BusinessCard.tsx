@@ -10,7 +10,6 @@ import {
   Navigation,
   Phone,
   Radar,
-  UserCheck,
 } from 'lucide-react';
 import type { DirectoryRecord, RecordOrigin, ResolvedLocation } from '../types/directory';
 import {
@@ -20,6 +19,7 @@ import {
   getOriginDisplayLabel,
   getRecordProviders,
   getRemittanceStatusLabel,
+  hasOwnerName,
 } from '../utils/directoryLogic';
 
 function getOriginDotClass(origin?: RecordOrigin | string): string {
@@ -30,6 +30,8 @@ function getOriginDotClass(origin?: RecordOrigin | string): string {
       return 'bg-amber-500';
     case 'github':
       return 'bg-sky-400';
+    case 'commercial':
+      return 'bg-slate-400';
     case 'vercel':
     default:
       return 'bg-teal-500';
@@ -44,6 +46,8 @@ function getOriginTextClass(origin?: RecordOrigin | string): string {
       return 'text-amber-300';
     case 'github':
       return 'text-sky-300';
+    case 'commercial':
+      return 'text-slate-300';
     case 'vercel':
     default:
       return 'text-teal-300';
@@ -79,15 +83,15 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
   const providers = getRecordProviders(record);
   const fullAddress = buildFullAddress(record);
   const isSourceListed = record.remittance_status === 'source_listed';
+  const hasOwner = hasOwnerName(record);
   const hasBuiltInGps =
     Boolean(record.has_gps) || (record.lat != null && record.lng != null);
 
-  const coords =
-    resolvedLocation
-      ? { lat: resolvedLocation.lat, lng: resolvedLocation.lng }
-      : record.lat != null && record.lng != null
-        ? { lat: record.lat, lng: record.lng }
-        : null;
+  const coords = resolvedLocation
+    ? { lat: resolvedLocation.lat, lng: resolvedLocation.lng }
+    : record.lat != null && record.lng != null
+      ? { lat: record.lat, lng: record.lng }
+      : null;
 
   const distanceMeters =
     coords && userLocation ? calculateHaversineKm(userLocation, coords) * 1000 : null;
@@ -122,13 +126,15 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
         onMouseLeave={() => onHover(null)}
         className={`rounded-xl border px-3.5 py-2.5 transition-all duration-150 ${
           isSelected
-            ? 'border-teal-400/65 bg-[#101c28]'
-            : 'border-slate-800/80 bg-[#0c121c] hover:border-slate-700/90 hover:bg-[#101825]'
+            ? 'border-teal-400/65 bg-[#0f1b27]'
+            : hasOwner
+              ? 'border-[#b8ff57]/25 bg-[#0b121c] hover:border-[#b8ff57]/45 hover:bg-[#0f1825]'
+              : 'border-slate-800/80 bg-[#0b111a] hover:border-slate-700/90 hover:bg-[#0f1723]'
         }`}
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span
                 className={`h-2 w-2 rounded-full shrink-0 ${getOriginDotClass(
                   record.origin
@@ -138,6 +144,19 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
               <h3 className="truncate text-sm font-semibold text-white">
                 {record.name}
               </h3>
+              {hasOwner && record.owner && (
+                <span
+                  className="owner-badge max-w-full"
+                  title={`Propietario / Titular: ${record.owner}`}
+                >
+                  <span className="owner-emojis" aria-hidden="true">
+                    🤑💸💵
+                  </span>
+                  <span className="owner-luminescent truncate max-w-[220px] text-xs">
+                    {record.owner}
+                  </span>
+                </span>
+              )}
               {hasBuiltInGps && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-300 shrink-0">
                   <Radar className="h-2.5 w-2.5" />
@@ -204,7 +223,7 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
               type="button"
               onClick={() => onRoute(record)}
               aria-label={`Ruta a ${record.name}`}
-              className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-700/80 bg-[#080d14] px-2 text-xs text-slate-300 hover:border-slate-600 hover:text-white"
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-800 bg-[#070b11] px-2 text-xs text-slate-300 hover:border-slate-600 hover:text-white"
             >
               <Navigation className="h-3.5 w-3.5" />
             </button>
@@ -230,12 +249,6 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
               {getOriginDisplayLabel(record.origin)}
               {record.drive_source ? ` (${record.drive_source})` : ''}
             </span>
-            {record.owner && (
-              <span className="inline-flex items-center gap-1 text-amber-200/90">
-                <UserCheck className="h-3 w-3" />
-                {record.owner}
-              </span>
-            )}
             {websiteUrl && (
               <a
                 href={websiteUrl}
@@ -268,11 +281,13 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
       onMouseLeave={() => onHover(null)}
       className={`rounded-2xl border p-4 transition-all duration-150 ${
         isSelected
-          ? 'border-teal-400/70 bg-[#101c28] shadow-lg shadow-teal-950/30'
-          : 'surface-card hover:border-slate-700/90'
+          ? 'border-teal-400/70 bg-[#0f1b27] shadow-lg shadow-teal-950/30'
+          : hasOwner
+            ? 'surface-card border-[#b8ff57]/28 hover:border-[#b8ff57]/50'
+            : 'surface-card hover:border-slate-700/90'
       }`}
     >
-      {/* Top Meta Line: Origin + Category + Region + GPS/Distance */}
+      {/* Top Meta Line */}
       <div className="flex items-center justify-between gap-3 text-xs">
         <div className="flex min-w-0 items-center gap-1.5 truncate text-slate-400">
           <span
@@ -318,26 +333,33 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
       <h3 className="mt-2 text-base font-semibold leading-snug text-white">
         {record.name}
       </h3>
-      <p className="mt-1 text-sm text-slate-300">
+      <p className="mt-0.5 text-sm text-slate-300">
         {record.address}
         {record.city ? `, ${record.city}` : ''}
         {record.state ? `, ${record.state}` : ''}
         {record.postal_code ? ` ${record.postal_code}` : ''}
       </p>
 
-      {/* Remittance Providers + Legal Owner */}
-      {(providers.length > 0 || record.owner) && (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      {/* Luminescent Owner Badge + Remittance Providers */}
+      {(hasOwner || providers.length > 0) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+          {hasOwner && record.owner && (
+            <span
+              className="owner-badge max-w-full"
+              title={`Propietario / Titular documentado: ${record.owner}`}
+            >
+              <span className="owner-emojis" aria-hidden="true">
+                🤑💸💵
+              </span>
+              <span className="owner-luminescent truncate max-w-[300px]">
+                {record.owner}
+              </span>
+            </span>
+          )}
           {providers.length > 0 && (
             <span className="font-medium text-cyan-300/95">
               {providers.slice(0, 4).join(' · ')}
               {providers.length > 4 ? ` +${providers.length - 4}` : ''}
-            </span>
-          )}
-          {record.owner && (
-            <span className="inline-flex items-center gap-1 text-amber-200/90">
-              <UserCheck className="h-3.5 w-3.5 shrink-0 text-amber-400/80" />
-              <span className="truncate max-w-[260px]">{record.owner}</span>
             </span>
           )}
         </div>
@@ -378,19 +400,19 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
           ·
         </span>
 
-        <span className={isSourceListed ? 'text-emerald-300/90' : 'text-amber-300/85'}>
+        <span className={isSourceListed ? 'text-emerald-300/90' : 'text-slate-400'}>
           {getRemittanceStatusLabel(record.remittance_status)}
         </span>
       </div>
 
       {/* Primary Action Bar */}
-      <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
+      <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-800/70 pt-3">
         <button
           type="button"
           onClick={() => onLocate(record)}
           disabled={isLocating}
           aria-label={`Ubicar en minimapa: ${record.name}`}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex h-8.5 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
             isSelected
               ? 'bg-teal-400 text-slate-950 hover:bg-teal-300'
               : 'border border-teal-500/40 bg-teal-500/12 text-teal-200 hover:bg-teal-500/22'
@@ -410,16 +432,16 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
           type="button"
           onClick={() => onRoute(record)}
           aria-label={`Cómo llegar a ${record.name}`}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#080d14] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0"
+          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-800 bg-[#070b11] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0"
         >
           <Navigation className="h-3.5 w-3.5 text-slate-400" />
-          <span>Cómo llegar</span>
+          <span>Ruta</span>
         </button>
 
         <button
           type="button"
           onClick={() => void handleCopyAddress()}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-800 bg-[#080d14] px-2.5 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200 whitespace-nowrap shrink-0"
+          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-slate-800/90 bg-[#070b11] px-2.5 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-200 whitespace-nowrap shrink-0"
         >
           {copiedAddr ? (
             <>
@@ -439,9 +461,9 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
           onClick={() => setSourcesOpen((prev) => !prev)}
           aria-expanded={sourcesOpen}
           aria-label={`Ver fuentes y verificación de ${record.name}`}
-          className="ml-auto inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800/70 hover:text-slate-100 whitespace-nowrap shrink-0"
+          className="ml-auto inline-flex h-8.5 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800/70 hover:text-slate-100 whitespace-nowrap shrink-0"
         >
-          <span>Fuentes</span>
+          <span>Detalle</span>
           {sourcesOpen ? (
             <ChevronUp className="h-3.5 w-3.5" />
           ) : (
@@ -452,7 +474,7 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
 
       {/* Expandable Provenance & Cross-Check Drawer */}
       {sourcesOpen && (
-        <div className="mt-3 space-y-2.5 border-t border-slate-800/80 pt-3 text-xs text-slate-300">
+        <div className="mt-3 space-y-2.5 border-t border-slate-800/75 pt-3 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
             <span>
               <strong className="text-slate-300">ID:</strong>{' '}
@@ -460,9 +482,17 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
             </span>
             {record.drive_source && (
               <span>
-                <strong className="text-slate-300">Archivo fuente:</strong>{' '}
+                <strong className="text-slate-300">Fuente:</strong>{' '}
                 <span className="font-mono text-amber-200/90">
                   {record.drive_source}
+                </span>
+              </span>
+            )}
+            {record.qa_status && (
+              <span>
+                <strong className="text-slate-300">QA:</strong>{' '}
+                <span className="font-mono text-slate-300">
+                  {record.qa_status}
                 </span>
               </span>
             )}
@@ -487,56 +517,6 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
             </div>
           )}
 
-          {Array.isArray(record.evidence) && record.evidence.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="font-medium text-slate-200">
-                Evidencias registradas ({record.evidence.length})
-              </div>
-              <ul className="space-y-1.5">
-                {record.evidence.slice(0, 4).map((ev, idx) => {
-                  const label = ev.source_id || ev.provider || 'Fuente documental';
-                  return (
-                    <li
-                      key={`${record.id}-ev-${idx}`}
-                      className="rounded-lg bg-[#080d14] px-3 py-2 text-[11px] text-slate-400"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-200">
-                        {ev.url ? (
-                          <a
-                            href={ev.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-teal-300 hover:underline"
-                          >
-                            <span>{label}</span>
-                            <ExternalLink className="h-2.5 w-2.5" />
-                          </a>
-                        ) : (
-                          <span className="font-medium">{label}</span>
-                        )}
-                        {ev.observed_at && (
-                          <span className="font-mono text-slate-500 tabular-nums">
-                            {ev.observed_at}
-                          </span>
-                        )}
-                      </div>
-                      {ev.detail && (
-                        <div className="mt-0.5 text-slate-300">{ev.detail}</div>
-                      )}
-                      {ev.source_file && (
-                        <div className="mt-0.5 truncate text-slate-500">
-                          {ev.source_file}
-                          {ev.sheet ? ` · ${ev.sheet}` : ''}
-                          {ev.row ? ` · Fila ${ev.row}` : ''}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <a
               href={googleMapsSearchUrl}
@@ -548,27 +528,27 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
               <ExternalLink className="h-3 w-3" />
             </a>
             {coords && (
-              <a
-                href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${coords.lat},${coords.lng}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-slate-300 hover:text-white hover:underline"
-              >
-                <span>Street View</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              <>
+                <a
+                  href={`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${coords.lat},${coords.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white hover:underline"
+                >
+                  <span>Street View</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={`https://waze.com/ul?ll=${coords.lat},${coords.lng}&navigate=yes`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white hover:underline"
+                >
+                  <span>Waze</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </>
             )}
-            <a
-              href={`https://www.manta.com/search?search=${encodeURIComponent(
-                `${record.name} ${record.city} ${record.state}`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-slate-400 hover:text-slate-200 hover:underline"
-            >
-              <span>Manta</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
             <a
               href={`https://opencorporates.com/companies?q=${encodeURIComponent(
                 record.name

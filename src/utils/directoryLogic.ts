@@ -205,14 +205,16 @@ export function getCountryDisplayName(code: string): string {
 export function getOriginDisplayLabel(origin?: RecordOrigin | string): string {
   switch (origin) {
     case 'both':
-      return 'ST + Drive';
+      return 'Base viva + Drive';
     case 'drive':
       return 'Google Drive';
     case 'github':
       return 'Base GitHub';
+    case 'commercial':
+      return 'Base comercial';
     case 'vercel':
     default:
-      return 'ST Vercel';
+      return 'Base viva ST';
   }
 }
 
@@ -314,6 +316,11 @@ export interface IndexedRecord {
   normalizedProviders: string[];
   normalizedOrigin: RecordOrigin;
   hasGps: boolean;
+  hasOwner: boolean;
+}
+
+export function hasOwnerName(record: Pick<DirectoryRecord, 'owner'>): boolean {
+  return cleanString(record.owner).length > 1;
 }
 
 export function indexRecord(record: DirectoryRecord): IndexedRecord {
@@ -366,6 +373,7 @@ export function indexRecord(record: DirectoryRecord): IndexedRecord {
     normalizedProviders: providers,
     normalizedOrigin,
     hasGps,
+    hasOwner: hasOwnerName(record),
   };
 }
 
@@ -389,11 +397,29 @@ export function filterAndSortIndexedRecords(
   const targetStatus = filters.status || 'all';
   const targetOrigin = filters.origin || 'all';
   const gpsOnly = Boolean(filters.gpsOnly);
+  const ownersOnly = Boolean(filters.ownersOnly);
+  const includeCommercial = Boolean(
+    filters.includeCommercial || targetOrigin === 'commercial'
+  );
+  const bounds = filters.bounds || null;
+  const near =
+    filters.near &&
+    Number.isFinite(filters.near.lat) &&
+    Number.isFinite(filters.near.lng) &&
+    Number.isFinite(filters.near.radiusKm) &&
+    filters.near.radiusKm > 0
+      ? filters.near
+      : null;
 
   const matches: IndexedRecord[] = [];
+  const nearDistancesKm = near ? new Map<string, number>() : null;
 
   for (const item of indexed) {
-    if (filters.scope === 'priority' && !targetState && !targetCountry) {
+    if (!includeCommercial && item.normalizedOrigin === 'commercial') {
+      continue;
+    }
+
+    if (filters.scope === 'priority' && !targetState && !targetCountry && !bounds && !near) {
       if (priorityRankByCode[item.normalizedState] === undefined) {
         continue;
       }
@@ -413,6 +439,38 @@ export function filterAndSortIndexedRecords(
 
     if (gpsOnly && !item.hasGps) {
       continue;
+    }
+
+    if (ownersOnly && !item.hasOwner) {
+      continue;
+    }
+
+    if (bounds) {
+      const lat = item.record.lat;
+      const lng = item.record.lng;
+      if (
+        lat == null ||
+        lng == null ||
+        lat < bounds.south ||
+        lat > bounds.north ||
+        lng < bounds.west ||
+        lng > bounds.east
+      ) {
+        continue;
+      }
+    }
+
+    if (near && nearDistancesKm) {
+      const lat = item.record.lat;
+      const lng = item.record.lng;
+      if (lat == null || lng == null) {
+        continue;
+      }
+      const distKm = calculateHaversineKm(near, { lat, lng });
+      if (distKm > near.radiusKm) {
+        continue;
+      }
+      nearDistancesKm.set(item.record.id, distKm);
     }
 
     if (targetProvider && !item.normalizedProviders.includes(targetProvider)) {
@@ -442,6 +500,16 @@ export function filterAndSortIndexedRecords(
   }
 
   matches.sort((a, b) => {
+    if (nearDistancesKm) {
+      const da = nearDistancesKm.get(a.record.id) ?? Number.MAX_SAFE_INTEGER;
+      const db = nearDistancesKm.get(b.record.id) ?? Number.MAX_SAFE_INTEGER;
+      if (Math.abs(da - db) > 0.01) return da - db;
+    }
+    if (filters.sort === 'owner') {
+      if (a.hasOwner !== b.hasOwner) return a.hasOwner ? -1 : 1;
+      if (a.hasGps !== b.hasGps) return a.hasGps ? -1 : 1;
+      return a.normalizedName.localeCompare(b.normalizedName, 'es');
+    }
     if (filters.sort === 'gps') {
       if (a.hasGps !== b.hasGps) return a.hasGps ? -1 : 1;
       const tierA = a.record.archive_tier ?? 0;
@@ -463,6 +531,7 @@ export function filterAndSortIndexedRecords(
     const tierA = a.record.archive_tier ?? 0;
     const tierB = b.record.archive_tier ?? 0;
     if (tierA !== tierB) return tierA - tierB;
+    if (a.hasOwner !== b.hasOwner) return a.hasOwner ? -1 : 1;
     if (a.hasGps !== b.hasGps) return a.hasGps ? -1 : 1;
     return (
       a.normalizedCity.localeCompare(b.normalizedCity, 'es') ||

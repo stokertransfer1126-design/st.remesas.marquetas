@@ -22,7 +22,7 @@ export interface RecordProfiles {
   osm?: string;
 }
 
-export type RecordOrigin = 'vercel' | 'both' | 'drive' | 'github';
+export type RecordOrigin = 'vercel' | 'both' | 'drive' | 'github' | 'commercial';
 
 export interface DirectoryRecord {
   id: string;
@@ -55,7 +55,8 @@ export interface DirectoryRecord {
   origin?: RecordOrigin;
   origin_label?: string;
   drive_source?: string;
-  archive_tier?: 0 | 1 | 2;
+  archive_tier?: 0 | 1 | 2 | 3;
+  qa_status?: string;
   provider_id?: string;
   evidence_url?: string;
   has_gps?: boolean;
@@ -83,6 +84,19 @@ export interface ResolvedLocation {
   resolvedAt: number;
 }
 
+export interface MapBoundsFilter {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+export interface ProximityFilter {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+}
+
 export interface SearchFilters {
   query: string;
   scope: 'priority' | 'all';
@@ -93,7 +107,11 @@ export interface SearchFilters {
   status: 'all' | 'source_listed' | 'pending';
   origin?: 'all' | RecordOrigin;
   gpsOnly?: boolean;
-  sort: 'priority' | 'gps' | 'name' | 'city';
+  ownersOnly?: boolean;
+  includeCommercial?: boolean;
+  bounds?: MapBoundsFilter | null;
+  near?: ProximityFilter | null;
+  sort: 'priority' | 'gps' | 'name' | 'city' | 'owner';
 }
 
 export interface DirectoryMetadata {
@@ -123,6 +141,11 @@ export interface DirectoryStats {
   rawRowsScanned: number;
   shardCount: number;
   generatedAt: string;
+  totalWithOwner?: number;
+  /** Total fichas del catálogo comercial disponibles (manifest), cargadas o no. */
+  totalCommercialAvailable?: number;
+  /** Fichas comerciales ya cargadas en memoria. */
+  totalCommercialLoaded?: number;
 }
 
 export interface TopCityEntry {

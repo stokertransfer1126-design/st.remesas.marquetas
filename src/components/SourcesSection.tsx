@@ -1,5 +1,5 @@
 import React from 'react';
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import type {
   DirectoryFacets,
   DirectoryMetadata,
@@ -54,7 +54,12 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
     drive: 'bg-amber-500',
     github: 'bg-sky-400',
     vercel: 'bg-teal-500',
+    commercial: 'bg-slate-400',
   };
+
+  const totalUniverse =
+    stats.totalAll +
+    Math.max(0, (stats.totalCommercialAvailable || 0) - (stats.totalCommercialLoaded || 0));
 
   return (
     <section
@@ -62,13 +67,12 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
       aria-labelledby="fuentes-heading"
       className="mt-14 border-t border-slate-800/80 pt-10"
     >
-      {/* Coverage & Distribution Overview */}
       <div id="cobertura" className="mb-10">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-teal-300/90">
-              Cobertura unificada · {stats.sourcesIntegrated} fuentes integradas ·{' '}
-              {stats.shardCount} shards estatales
+              Base Maestra Consolidada · {stats.sourcesIntegrated} fuentes auditadas ·{' '}
+              {stats.shardCount} shards regionales
             </p>
             <h2
               id="fuentes-heading"
@@ -78,32 +82,19 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onResync}
-              disabled={isSyncing}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#0d131d] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-teal-400/60 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
-              />
-              <span>{isSyncing ? 'Sincronizando…' : 'Resincronizar base'}</span>
-            </button>
-
-            <a
-              href="https://st-remesas.vercel.app"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 items-center gap-1.5 text-xs font-medium text-teal-300 hover:text-teal-200 hover:underline whitespace-nowrap shrink-0"
-            >
-              <span>st-remesas.vercel.app</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </div>
+          <button
+            type="button"
+            onClick={onResync}
+            disabled={isSyncing}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-800 bg-[#0b111b] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-teal-400/60 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+            />
+            <span>{isSyncing ? 'Sincronizando…' : 'Resincronizar base'}</span>
+          </button>
         </div>
 
-        {/* Clean 2-Column Analytical Breakdown (Countries + Top Providers) */}
         <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Countries & Origins */}
           <div className="surface-card rounded-2xl p-5">
@@ -112,7 +103,7 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
                 Cobertura por país y región
               </h3>
               <span className="font-mono text-xs text-slate-400 tabular-nums">
-                {stats.totalAll.toLocaleString('es-MX')} registros
+                {stats.totalAll.toLocaleString('es-MX')} activos
               </span>
             </div>
 
@@ -156,7 +147,6 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
               })}
             </div>
 
-            {/* Origin Proportional Bar */}
             {facets.origins && facets.origins.length > 0 && (
               <div className="mt-5 border-t border-slate-800/80 pt-4">
                 <div className="mb-2 text-xs font-medium text-slate-400">
@@ -204,7 +194,7 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
           <div className="surface-card rounded-2xl p-5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">
-                Principales redes y registros MSB
+                Principales redes de remesas y padrones MSB
               </h3>
               <span className="text-xs text-slate-500">Clic para filtrar</span>
             </div>
@@ -249,49 +239,48 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
         <div className="surface-card rounded-2xl p-5">
           <div className="font-mono text-xs text-teal-400">01.</div>
           <h3 className="mt-2 text-base font-semibold text-white">
-            Consolidación total sin duplicados
+            Base Maestra Consolidada
           </h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-            Integra{' '}
+            Unifica{' '}
             <span className="font-mono text-slate-200 tabular-nums">
-              {stats.totalAll.toLocaleString('es-MX')}
+              {totalUniverse.toLocaleString('es-MX')}
             </span>{' '}
-            fichas activas depuradas desde{' '}
+            registros únicos depurados desde{' '}
             <span className="font-mono text-slate-200 tabular-nums">
               {stats.rawRowsScanned.toLocaleString('es-MX')}
             </span>{' '}
-            filas crudas combinando Vercel en vivo, 93 shards de Google Drive y
-            la Base Maestra GitHub.
+            filas crudas (Base Maestra USA, FinCEN, FINTRAC, SAM.gov, Google Drive y
+            catálogo comercial).
           </p>
         </div>
 
         <div className="surface-card rounded-2xl p-5">
-          <div className="font-mono text-xs text-teal-400">02.</div>
+          <div className="font-mono text-xs text-[#c6ff6b]">02.</div>
           <h3 className="mt-2 text-base font-semibold text-white">
-            GPS exacto instantáneo (0 ms)
+            Propietarios verificables 🤑💸💵
           </h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-            <span className="font-mono text-slate-200 tabular-nums">
-              {stats.totalWithGps.toLocaleString('es-MX')}
+            <span className="owner-luminescent font-mono tabular-nums">
+              {(stats.totalWithOwner || 0).toLocaleString('es-MX')}
             </span>{' '}
-            negocios incluyen latitud y longitud verificadas para trazado
-            inmediato en el minimapa, y el resto se geocodifica bajo demanda sin
-            inventar coordenadas.
+            fichas cuentan con nombre de propietario o titular corporativo
+            documentado, resaltado con luminiscencia tanto en tarjetas como en el
+            minimapa.
           </p>
         </div>
 
         <div className="surface-card rounded-2xl p-5">
           <div className="font-mono text-xs text-teal-400">03.</div>
           <h3 className="mt-2 text-base font-semibold text-white">
-            Enriquecimiento y verificación directa
+            Cartografía Pro (GPS 0 ms + Calor + Clúster)
           </h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
             <span className="font-mono text-slate-200 tabular-nums">
-              {stats.totalEnriched.toLocaleString('es-MX')}
+              {stats.totalWithGps.toLocaleString('es-MX')}
             </span>{' '}
-            fichas de Vercel fueron cruzadas con titular corporativo, sitio web o
-            GPS. Confirma siempre vigencia y horarios por teléfono o Google Maps
-            antes de acudir.
+            ubicaciones poseen coordenadas exactas para trazado instantáneo con
+            clústeres espaciales, mapa térmico, búsqueda por área y rutas OSRM.
           </p>
         </div>
       </div>
@@ -299,7 +288,7 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
       {notes.length > 0 && (
         <details className="surface-card mt-6 rounded-2xl p-4">
           <summary className="cursor-pointer text-xs font-medium text-slate-300 hover:text-white">
-            Notas técnicas y bitácora de sincronización ({notes.length})
+            Notas técnicas y bitácora de consolidación ({notes.length})
           </summary>
           <ul className="mt-3 space-y-1.5 border-t border-slate-800/80 pt-3 text-xs leading-relaxed text-slate-400">
             {notes.map((note, idx) => (
@@ -307,7 +296,7 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
             ))}
           </ul>
           <p className="mt-3 font-mono text-[11px] text-slate-500">
-            Origen en vivo: {sourceUrl}
+            Fuente consolidada: {sourceUrl}
             {metadata.updated_at ? ` · Corte: ${metadata.updated_at}` : ''}
             {syncedAt
               ? ` · Sincronizado: ${new Date(syncedAt).toLocaleTimeString('es-ES')}`

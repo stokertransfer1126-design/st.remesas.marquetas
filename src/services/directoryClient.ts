@@ -5,7 +5,6 @@ import type {
   DirectoryStats,
   MapPoint,
   RecordOrigin,
-  RecordProfiles,
   ResolvedLocation,
   SearchApiResponse,
   SearchFilters,
@@ -27,22 +26,22 @@ import {
   type IndexedRecord,
 } from '../utils/directoryLogic';
 
-const ST_REMESAS_ORIGIN = 'https://st-remesas.vercel.app';
-const GITHUB_FALLBACK_URL =
-  'https://sanestoker1126-lab.github.io/st-locations-/data/locations.json';
-
 type BackendMode = 'unknown' | 'api' | 'static';
 let backendMode: BackendMode = 'unknown';
 let modeDetectPromise: Promise<BackendMode> | null = null;
 
-interface DriveEnrichmentEntry {
-  o?: string;
-  p?: string;
-  pr?: string[];
-  lat?: number | string;
-  lng?: number | string;
-  w?: string;
-  s?: string;
+interface CoreRecordsPayload {
+  version?: number;
+  generated_at?: string;
+  stats?: {
+    sources_integrated?: number;
+    raw_rows_scanned?: number;
+    total_with_owner?: number;
+    total_unified_curated?: number;
+    total_commercial?: number;
+    total_all_records?: number;
+  };
+  rows?: unknown[][];
 }
 
 interface DriveRecordsPayload {
@@ -50,11 +49,9 @@ interface DriveRecordsPayload {
   generated_at?: string;
   stats?: {
     raw_rows_scanned?: number;
-    vercel_baseline?: number;
     sources_integrated?: number;
   };
   rows?: unknown[][];
-  enrichments?: Record<string, DriveEnrichmentEntry>;
 }
 
 interface DriveShardPayload {
@@ -70,12 +67,22 @@ interface DriveManifestPayload {
   top_cities?: Array<[string, string, string, number]>;
 }
 
+interface CommercialManifestPayload {
+  version?: number;
+  generated_at?: string;
+  total?: number;
+  shards?: Record<string, { count: number; files: string[] }>;
+}
+
 export interface StaticHydrationStatus {
   mode: BackendMode;
   shardsLoaded: number;
   shardsTotal: number;
   loadedCount: number;
   complete: boolean;
+  commercialStreaming?: boolean;
+  commercialFilesLoaded?: number;
+  commercialFilesTotal?: number;
 }
 
 interface StaticStore {
@@ -93,6 +100,12 @@ interface StaticStore {
   inFlightBuckets: Map<string, Promise<void>>;
   backgroundStarted: boolean;
   allShardsComplete: boolean;
+  commercialManifest: CommercialManifestPayload | null;
+  commercialTotalFiles: number;
+  loadedCommercialFiles: Set<string>;
+  inFlightCommercialFiles: Map<string, Promise<void>>;
+  commercialStreamStarted: boolean;
+  totalCommercialLoaded: number;
 }
 
 let staticStore: StaticStore | null = null;
@@ -100,18 +113,27 @@ let staticInitPromise: Promise<StaticStore> | null = null;
 const geocodeClientCache = new Map<string, ResolvedLocation>();
 const progressListeners = new Set<(status: StaticHydrationStatus) => void>();
 
+function buildHydrationPayload(store: StaticStore): StaticHydrationStatus {
+  return {
+    mode: backendMode,
+    shardsLoaded: store.loadedBuckets.size,
+    shardsTotal: store.manifestBuckets.length,
+    loadedCount: store.indexed.length,
+    complete: store.allShardsComplete,
+    commercialStreaming:
+      store.commercialStreamStarted &&
+      store.loadedCommercialFiles.size < store.commercialTotalFiles,
+    commercialFilesLoaded: store.loadedCommercialFiles.size,
+    commercialFilesTotal: store.commercialTotalFiles,
+  };
+}
+
 export function subscribeStaticHydration(
   listener: (status: StaticHydrationStatus) => void
 ): () => void {
   progressListeners.add(listener);
   if (staticStore) {
-    listener({
-      mode: backendMode,
-      shardsLoaded: staticStore.loadedBuckets.size,
-      shardsTotal: staticStore.manifestBuckets.length,
-      loadedCount: staticStore.indexed.length,
-      complete: staticStore.allShardsComplete,
-    });
+    listener(buildHydrationPayload(staticStore));
   }
   return () => {
     progressListeners.delete(listener);
@@ -120,13 +142,7 @@ export function subscribeStaticHydration(
 
 function emitProgress() {
   if (!staticStore) return;
-  const payload: StaticHydrationStatus = {
-    mode: backendMode,
-    shardsLoaded: staticStore.loadedBuckets.size,
-    shardsTotal: staticStore.manifestBuckets.length,
-    loadedCount: staticStore.indexed.length,
-    complete: staticStore.allShardsComplete,
-  };
+  const payload = buildHydrationPayload(staticStore);
   for (const fn of progressListeners) {
     try {
       fn(payload);
@@ -143,7 +159,7 @@ async function detectBackendMode(): Promise<BackendMode> {
   modeDetectPromise = (async () => {
     try {
       const res = await fetch('/api/maps/config', {
-        signal: AbortSignal.timeout(1800),
+        signal: AbortSignal.timeout(1500),
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
@@ -151,7 +167,7 @@ async function detectBackendMode(): Promise<BackendMode> {
         return 'api';
       }
     } catch {
-      // No Express server reachable -> static GitHub Pages mode
+      // Static mode (GitHub Pages / static bundle)
     }
     backendMode = 'static';
     return 'static';
@@ -160,53 +176,74 @@ async function detectBackendMode(): Promise<BackendMode> {
   return modeDetectPromise;
 }
 
-function extractRawSignals(raw: DirectoryRecord): {
-  profiles?: RecordProfiles;
-  evidenceUrl?: string;
-  providerId?: string;
-  linkedOwner?: string;
-} {
-  let profiles: RecordProfiles | undefined = raw.profiles ? { ...raw.profiles } : undefined;
-  let evidenceUrl = '';
-  let providerId = '';
-  let linkedOwner = '';
+function coreRowToDirectoryRecord(row: unknown[]): DirectoryRecord | null {
+  if (!Array.isArray(row) || row.length < 5) return null;
+  const id = cleanString(row[0]);
+  if (!id) return null;
 
-  if (Array.isArray(raw.evidence)) {
-    for (const ev of raw.evidence) {
-      if (!ev) continue;
-      if (!providerId && ev.provider_location_id) {
-        providerId = cleanString(ev.provider_location_id);
-      }
-      const u = cleanString(ev.url);
-      if (/^https?:\/\//i.test(u)) {
-        const isRemesaDomain =
-          /moneygram\.com|barri\.com|riamoneytransfer\.com|westernunion\.com|viamericas\.com|intermexonline\.com/i.test(
-            u
-          );
-        if (isRemesaDomain) {
-          if (!evidenceUrl || u.length > evidenceUrl.length) evidenceUrl = u;
-        } else {
-          profiles = mergeProfileUrl(profiles, u);
-        }
-      }
-      if (!linkedOwner && ev.sheet === 'Personas_vinculadas' && ev.detail) {
-        const firstChunk = String(ev.detail).split(';')[0].trim();
-        if (firstChunk && firstChunk.length <= 48 && !/no acreditad/i.test(firstChunk)) {
-          linkedOwner = firstChunk;
-        }
-      }
-    }
-  }
+  const country = cleanString(row[1]).toUpperCase() || 'US';
+  const state = cleanString(row[2]).toUpperCase();
+  const city = cleanString(row[3]);
+  const name = cleanString(row[4]);
+  const address = cleanString(row[5]);
+  const postalCode = cleanString(row[6]);
+  const phone = cleanString(row[7]);
+  const rawCategory = cleanString(row[8]);
+  const rawProviders = Array.isArray(row[9])
+    ? row[9].map(cleanString).filter(Boolean)
+    : [];
+  const owner = cleanString(row[10]);
+  const srcTag = cleanString(row[11]);
+  const coords = parseValidCoords(row[12], row[13]);
+  const website = cleanString(row[14]);
+  const rawOrigin = cleanString(row[15]) as RecordOrigin;
+  const evidenceUrl = cleanString(row[16]);
+  const qaStatus = cleanString(row[17]);
+
+  const origin: RecordOrigin =
+    rawOrigin === 'both' || rawOrigin === 'drive' || rawOrigin === 'github'
+      ? rawOrigin
+      : 'vercel';
+
+  const profiles = website ? mergeProfileUrl(undefined, website) : undefined;
+  const remittanceStatus =
+    qaStatus === 'source_listed' ||
+    (rawProviders.length > 0 && rawProviders.some((p) => !/por confirmar/i.test(p)))
+      ? 'source_listed'
+      : 'pending';
 
   return {
+    id,
+    name: name || 'Comercio sin nombre',
+    address,
+    city,
+    state,
+    postal_code: postalCode,
+    country,
+    phone: phone || undefined,
+    category: rawCategory || 'Agente de remesas',
+    providers: rawProviders,
+    remittance_status: remittanceStatus,
+    owner: owner || undefined,
+    website: website || undefined,
     profiles,
-    evidenceUrl: evidenceUrl || undefined,
-    providerId: providerId || undefined,
-    linkedOwner: linkedOwner || undefined,
+    origin,
+    origin_label: getOriginDisplayLabel(origin),
+    drive_source: srcTag || 'Base_Maestra_ST',
+    archive_tier: 0,
+    qa_status: qaStatus || undefined,
+    evidence_url: evidenceUrl || undefined,
+    lat: coords?.lat,
+    lng: coords?.lng,
+    has_gps: Boolean(coords),
   };
 }
 
-function rowToDirectoryRecord(row: unknown[], archiveTier: 1 | 2): DirectoryRecord | null {
+function rowToDirectoryRecord(
+  row: unknown[],
+  archiveTier: 1 | 2 | 3,
+  forcedOrigin?: RecordOrigin
+): DirectoryRecord | null {
   if (!Array.isArray(row) || row.length < 5) return null;
   const id = cleanString(row[0]);
   if (!id) return null;
@@ -228,7 +265,7 @@ function rowToDirectoryRecord(row: unknown[], archiveTier: 1 | 2): DirectoryReco
   const website = cleanString(row[14]);
 
   const isGithub = /github/i.test(srcTag);
-  const origin: RecordOrigin = isGithub ? 'github' : 'drive';
+  const origin: RecordOrigin = forcedOrigin || (isGithub ? 'github' : 'drive');
   const profiles = website ? mergeProfileUrl(undefined, website) : undefined;
   const remittanceStatus =
     rawProviders.length > 0 &&
@@ -246,7 +283,12 @@ function rowToDirectoryRecord(row: unknown[], archiveTier: 1 | 2): DirectoryReco
     country,
     phone: phone || undefined,
     category:
-      rawCategory || (isGithub ? 'Base Maestra GitHub' : 'Registro Google Drive'),
+      rawCategory ||
+      (origin === 'commercial'
+        ? 'Comercio regional'
+        : isGithub
+          ? 'Base Maestra GitHub'
+          : 'Registro Google Drive'),
     providers: rawProviders,
     remittance_status: remittanceStatus,
     owner: owner || undefined,
@@ -254,7 +296,13 @@ function rowToDirectoryRecord(row: unknown[], archiveTier: 1 | 2): DirectoryReco
     profiles,
     origin,
     origin_label: getOriginDisplayLabel(origin),
-    drive_source: srcTag || (isGithub ? 'GitHub_Base_Maestra' : 'Google_Drive'),
+    drive_source:
+      srcTag ||
+      (origin === 'commercial'
+        ? 'Base_Comercial_417k'
+        : isGithub
+          ? 'GitHub_Base_Maestra'
+          : 'Google_Drive'),
     archive_tier: archiveTier,
     lat: coords?.lat,
     lng: coords?.lng,
@@ -277,15 +325,16 @@ function computeFacetsAndStats(
 
   let totalPriority = 0;
   let totalWithGps = 0;
+  let totalWithOwner = 0;
   let totalEnriched = 0;
   let totalVercel = 0;
   let totalDriveExclusive = 0;
   let totalGithubExclusive = 0;
 
   for (const item of store.indexed) {
-    const rec = item.record;
     if (priorityCodes.has(item.normalizedState)) totalPriority += 1;
     if (item.hasGps) totalWithGps += 1;
+    if (item.hasOwner) totalWithOwner += 1;
 
     const origin = item.normalizedOrigin;
     originCounts.set(origin, (originCounts.get(origin) || 0) + 1);
@@ -296,7 +345,7 @@ function computeFacetsAndStats(
       totalVercel += 1;
     } else if (origin === 'github') {
       totalGithubExclusive += 1;
-    } else {
+    } else if (origin === 'drive') {
       totalDriveExclusive += 1;
     }
 
@@ -321,7 +370,13 @@ function computeFacetsAndStats(
     }
   }
 
-  const originOrder: RecordOrigin[] = ['both', 'drive', 'github', 'vercel'];
+  const originOrder: RecordOrigin[] = [
+    'both',
+    'drive',
+    'github',
+    'vercel',
+    'commercial',
+  ];
 
   store.totalPriority = totalPriority;
   store.facets = {
@@ -358,83 +413,10 @@ function computeFacetsAndStats(
     rawRowsScanned,
     shardCount: store.manifestBuckets.length,
     generatedAt,
+    totalWithOwner,
+    totalCommercialAvailable: store.commercialManifest?.total ?? 0,
+    totalCommercialLoaded: store.totalCommercialLoaded,
   };
-}
-
-async function fetchVercelStatic(): Promise<{
-  records: DirectoryRecord[];
-  metadata: DirectoryMetadata;
-  sourceUrl: string;
-}> {
-  try {
-    const indices = Array.from({ length: 27 }, (_, i) =>
-      String(i).padStart(3, '0')
-    );
-    const [shards, importRes] = await Promise.all([
-      Promise.all(
-        indices.map(async (idx) => {
-          const res = await fetch(`${ST_REMESAS_ORIGIN}/data/${idx}.txt`, {
-            signal: AbortSignal.timeout(15000),
-          });
-          if (!res.ok) throw new Error(`Shard ${idx} failed`);
-          return res.text();
-        })
-      ),
-      fetch(`${ST_REMESAS_ORIGIN}/data/import-2026-11-13.json`, {
-        signal: AbortSignal.timeout(15000),
-      }).catch(() => null),
-    ]);
-
-    const baseData = JSON.parse(shards.join('')) as {
-      records: DirectoryRecord[];
-      metadata?: DirectoryMetadata;
-    };
-    const merged = new Map<string, DirectoryRecord>();
-    for (const r of baseData.records || []) {
-      if (r && r.id) merged.set(r.id, r);
-    }
-    let metadata: DirectoryMetadata = baseData.metadata || {};
-    if (importRes && importRes.ok) {
-      const imp = (await importRes.json()) as {
-        updates?: DirectoryRecord[];
-        records?: DirectoryRecord[];
-        metadata?: DirectoryMetadata;
-      };
-      for (const r of [...(imp.updates || []), ...(imp.records || [])]) {
-        if (r && r.id) merged.set(r.id, r);
-      }
-      if (imp.metadata) metadata = imp.metadata;
-    }
-    return {
-      records: [...merged.values()],
-      metadata,
-      sourceUrl: ST_REMESAS_ORIGIN,
-    };
-  } catch {
-    try {
-      const fb = await fetch(GITHUB_FALLBACK_URL, {
-        signal: AbortSignal.timeout(12000),
-      });
-      if (fb.ok) {
-        const data = (await fb.json()) as {
-          records: DirectoryRecord[];
-          metadata?: DirectoryMetadata;
-        };
-        return {
-          records: (data.records || []).filter((r) => r && r.id),
-          metadata: data.metadata || {},
-          sourceUrl: GITHUB_FALLBACK_URL,
-        };
-      }
-    } catch {
-      // Proceed with local Drive + GitHub v6 data
-    }
-    return {
-      records: [],
-      metadata: {},
-      sourceUrl: './data/drive-records.json',
-    };
-  }
 }
 
 async function loadShardBucket(
@@ -465,7 +447,6 @@ async function loadShardBucket(
       }
       computeFacetsAndStats(store, meta.rawRows, meta.sources, meta.genAt);
     } catch {
-      // mark bucket attempted to avoid infinite retries
       store.loadedBuckets.add(bucket);
     } finally {
       store.inFlightBuckets.delete(bucket);
@@ -476,79 +457,146 @@ async function loadShardBucket(
   return task;
 }
 
+async function loadCommercialShardFile(
+  store: StaticStore,
+  fileName: string,
+  recomputeAfter = false
+): Promise<void> {
+  if (store.loadedCommercialFiles.has(fileName)) return;
+  const existing = store.inFlightCommercialFiles.get(fileName);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const res = await fetch(`./data/commercial/${encodeURIComponent(fileName)}`);
+      if (!res.ok) return;
+      const shard = (await res.json()) as DriveShardPayload;
+      if (Array.isArray(shard.rows)) {
+        for (const row of shard.rows) {
+          const rec = rowToDirectoryRecord(row, 3, 'commercial');
+          if (!rec || store.recordsById.has(rec.id)) continue;
+          store.recordsById.set(rec.id, rec);
+          store.indexed.push(indexRecord(rec));
+          store.totalCommercialLoaded += 1;
+        }
+      }
+      store.loadedCommercialFiles.add(fileName);
+      if (recomputeAfter) {
+        computeFacetsAndStats(
+          store,
+          store.stats.rawRowsScanned,
+          store.stats.sourcesIntegrated,
+          store.stats.generatedAt
+        );
+      }
+    } catch {
+      store.loadedCommercialFiles.add(fileName);
+    } finally {
+      store.inFlightCommercialFiles.delete(fileName);
+    }
+  })();
+
+  store.inFlightCommercialFiles.set(fileName, task);
+  return task;
+}
+
+async function ensureCommercialLoadedForFilters(
+  store: StaticStore,
+  filters: SearchFilters
+) {
+  const needsCommercial = Boolean(
+    filters.includeCommercial || filters.origin === 'commercial'
+  );
+  if (!needsCommercial || !store.commercialManifest?.shards) return;
+
+  const targetCountry = cleanString(filters.country).toUpperCase();
+  const targetState = cleanString(filters.state).toUpperCase();
+
+  const matchingFiles: string[] = [];
+  const allFiles: string[] = [];
+  for (const [bucket, info] of Object.entries(store.commercialManifest.shards)) {
+    for (const f of info.files || []) {
+      if (!store.loadedCommercialFiles.has(f)) {
+        allFiles.push(f);
+        if (
+          (targetState && bucket.endsWith(`-${targetState}`)) ||
+          (!targetState && targetCountry && bucket.startsWith(`${targetCountry}-`))
+        ) {
+          matchingFiles.push(f);
+        }
+      }
+    }
+  }
+
+  // Load targeted regional commercial files immediately if bounded (<= 8 files)
+  if (matchingFiles.length > 0 && matchingFiles.length <= 8) {
+    await Promise.all(matchingFiles.map((f) => loadCommercialShardFile(store, f, false)));
+    computeFacetsAndStats(
+      store,
+      store.stats.rawRowsScanned,
+      store.stats.sourcesIntegrated,
+      store.stats.generatedAt
+    );
+    emitProgress();
+    return;
+  }
+
+  // Otherwise stream all remaining commercial files smoothly in background batches
+  if (!store.commercialStreamStarted && allFiles.length > 0) {
+    store.commercialStreamStarted = true;
+    emitProgress();
+    void (async () => {
+      const batchSize = 4;
+      for (let i = 0; i < allFiles.length; i += batchSize) {
+        const slice = allFiles.slice(i, i + batchSize);
+        await Promise.all(
+          slice.map((fileName) => loadCommercialShardFile(store, fileName, false))
+        );
+        computeFacetsAndStats(
+          store,
+          store.stats.rawRowsScanned,
+          store.stats.sourcesIntegrated,
+          store.stats.generatedAt
+        );
+        emitProgress();
+        await new Promise((resolve) => window.setTimeout(resolve, 24));
+      }
+      emitProgress();
+    })();
+  }
+}
+
 async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
   if (!forceRefresh && staticStore) return staticStore;
   if (!forceRefresh && staticInitPromise) return staticInitPromise;
 
   staticInitPromise = (async () => {
-    const [liveResult, driveRecordsData, driveManifest] = await Promise.all([
-      fetchVercelStatic(),
-      fetch('./data/drive-records.json')
-        .then((r) => (r.ok ? (r.json() as Promise<DriveRecordsPayload>) : null))
-        .catch(() => null),
-      fetch('./data/drive-shards/manifest.json')
-        .then((r) => (r.ok ? (r.json() as Promise<DriveManifestPayload>) : null))
-        .catch(() => null),
-    ]);
+    const [coreData, driveRecordsData, driveManifest, commercialManifest] =
+      await Promise.all([
+        fetch('./data/core-records.json')
+          .then((r) => (r.ok ? (r.json() as Promise<CoreRecordsPayload>) : null))
+          .catch(() => null),
+        fetch('./data/drive-records.json')
+          .then((r) => (r.ok ? (r.json() as Promise<DriveRecordsPayload>) : null))
+          .catch(() => null),
+        fetch('./data/drive-shards/manifest.json')
+          .then((r) => (r.ok ? (r.json() as Promise<DriveManifestPayload>) : null))
+          .catch(() => null),
+        fetch('./data/commercial/manifest.json')
+          .then((r) => (r.ok ? (r.json() as Promise<CommercialManifestPayload>) : null))
+          .catch(() => null),
+      ]);
 
-    const enrichments = driveRecordsData?.enrichments || {};
     const recordsById = new Map<string, DirectoryRecord>();
     const indexed: IndexedRecord[] = [];
 
-    for (const raw of liveResult.records) {
-      if (!raw || !raw.id) continue;
-      const sig = extractRawSignals(raw);
-      const enr = enrichments[raw.id];
-      const providers = getRecordProviders(raw);
-
-      let phone = cleanString(raw.phone);
-      let owner = sig.linkedOwner || cleanString(raw.owner);
-      let origin: RecordOrigin = 'vercel';
-      let driveSource = '';
-      let profiles = sig.profiles;
-      let website = cleanString(raw.website);
-      let coords = parseValidCoords(raw.lat, raw.lng);
-
-      if (enr) {
-        origin = 'both';
-        driveSource = cleanString(enr.s) || 'Google Drive';
-        if (!phone && enr.p) phone = cleanString(enr.p);
-        if (enr.o) owner = cleanString(enr.o);
-        if (Array.isArray(enr.pr)) {
-          for (const ep of enr.pr) {
-            const c = cleanString(ep);
-            if (c && !providers.includes(c)) providers.push(c);
-          }
-        }
-        if (!coords) coords = parseValidCoords(enr.lat, enr.lng);
-        if (enr.w) {
-          if (!website) website = cleanString(enr.w);
-          profiles = mergeProfileUrl(profiles, enr.w);
-        }
+    if (coreData && Array.isArray(coreData.rows)) {
+      for (const row of coreData.rows) {
+        const rec = coreRowToDirectoryRecord(row);
+        if (!rec || recordsById.has(rec.id)) continue;
+        recordsById.set(rec.id, rec);
+        indexed.push(indexRecord(rec));
       }
-
-      const rec: DirectoryRecord = {
-        ...raw,
-        country: cleanString(raw.country).toUpperCase() || 'US',
-        state: cleanString(raw.state).toUpperCase(),
-        city: cleanString(raw.city),
-        phone: phone || undefined,
-        owner: owner || undefined,
-        website: website || undefined,
-        profiles,
-        providers,
-        origin,
-        origin_label: getOriginDisplayLabel(origin),
-        drive_source: driveSource || undefined,
-        archive_tier: 0,
-        provider_id: sig.providerId,
-        evidence_url: sig.evidenceUrl,
-        lat: coords?.lat,
-        lng: coords?.lng,
-        has_gps: Boolean(coords),
-      };
-      recordsById.set(rec.id, rec);
-      indexed.push(indexRecord(rec));
     }
 
     if (driveRecordsData && Array.isArray(driveRecordsData.rows)) {
@@ -563,6 +611,13 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
     const manifestBuckets = driveManifest?.shards
       ? Object.keys(driveManifest.shards)
       : [];
+
+    let commercialTotalFiles = 0;
+    if (commercialManifest?.shards) {
+      for (const info of Object.values(commercialManifest.shards)) {
+        commercialTotalFiles += (info.files || []).length;
+      }
+    }
 
     const topCities: TopCityEntry[] = (driveManifest?.top_cities || [])
       .filter(
@@ -579,10 +634,10 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
         count: Number(count) || 0,
       }));
 
-    const rawRows = driveRecordsData?.stats?.raw_rows_scanned ?? 304295;
-    const sources = driveRecordsData?.stats?.sources_integrated ?? 49;
+    const rawRows = coreData?.stats?.raw_rows_scanned ?? 812465;
+    const sources = coreData?.stats?.sources_integrated ?? 55;
     const genAt =
-      driveRecordsData?.generated_at ||
+      coreData?.generated_at ||
       driveManifest?.generated_at ||
       new Date().toISOString().split('T')[0];
 
@@ -602,28 +657,34 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
         rawRowsScanned: rawRows,
         shardCount: manifestBuckets.length,
         generatedAt: genAt,
+        totalWithOwner: 0,
+        totalCommercialAvailable: commercialManifest?.total ?? 0,
+        totalCommercialLoaded: 0,
       },
       topCities,
       metadata: {
-        ...liveResult.metadata,
         updated_at: genAt,
         description:
-          'Catálogo unificado ST Remesas Ultra v6: Vercel en vivo + 93 shards estatales de Google Drive + Base Maestra GitHub.',
+          'Base Maestra Consolidada ST Remesas Ultra v7: Base Viva + Base Maestra Auditada + FinCEN/FINTRAC/SAM + Google Drive + Catálogo Comercial.',
         source_notes: [
-          ...(Array.isArray(liveResult.metadata.source_notes)
-            ? liveResult.metadata.source_notes
-            : []),
-          `Integración Ultra v6: consolidación de ${rawRows.toLocaleString('es-MX')} filas crudas en ${sources} fuentes reales y ${manifestBuckets.length} shards estatales.`,
+          `Consolidación Maestra Ultra v7: ${rawRows.toLocaleString('es-MX')} filas crudas auditadas y deduplicadas en ${sources} fuentes documentales y ${manifestBuckets.length} shards estatales.`,
+          `Catálogo comercial expandible bajo demanda: +${(commercialManifest?.total ?? 0).toLocaleString('es-MX')} comercios regionales verificables.`,
         ],
       },
       totalPriority: 0,
       syncedAt: new Date().toISOString(),
-      sourceUrl: liveResult.sourceUrl,
+      sourceUrl: './data/core-records.json',
       manifestBuckets,
       loadedBuckets: new Set<string>(),
       inFlightBuckets: new Map<string, Promise<void>>(),
       backgroundStarted: false,
       allShardsComplete: manifestBuckets.length === 0,
+      commercialManifest,
+      commercialTotalFiles,
+      loadedCommercialFiles: new Set<string>(),
+      inFlightCommercialFiles: new Map<string, Promise<void>>(),
+      commercialStreamStarted: false,
+      totalCommercialLoaded: 0,
     };
 
     computeFacetsAndStats(store, rawRows, sources, genAt);
@@ -631,11 +692,9 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
     staticInitPromise = null;
     emitProgress();
 
-    // Start streaming all 93 state shards smoothly in the background
     if (!store.backgroundStarted && manifestBuckets.length > 0) {
       store.backgroundStarted = true;
       void (async () => {
-        // Prioritize key states first (NC, CA, FL, GA, TX, NY, ON, QC, BCN, NLE, PR)
         const priorityBuckets = [
           'US-NC',
           'US-CA',
@@ -654,7 +713,7 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
           ...manifestBuckets.filter((b) => !priorityBuckets.includes(b)),
         ];
 
-        const batchSize = 8;
+        const batchSize = 10;
         for (let i = 0; i < ordered.length; i += batchSize) {
           const slice = ordered.slice(i, i + batchSize);
           await Promise.all(
@@ -663,7 +722,7 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
             )
           );
           emitProgress();
-          await new Promise((resolve) => window.setTimeout(resolve, 16));
+          await new Promise((resolve) => window.setTimeout(resolve, 14));
         }
         store.allShardsComplete = true;
         computeFacetsAndStats(store, rawRows, sources, genAt);
@@ -681,41 +740,44 @@ async function ensureRelevantShardsLoaded(
   store: StaticStore,
   filters: SearchFilters
 ) {
-  if (store.allShardsComplete) return;
-  const meta = {
-    rawRows: store.stats.rawRowsScanned,
-    sources: store.stats.sourcesIntegrated,
-    genAt: store.stats.generatedAt,
-  };
-  const targetBuckets: string[] = [];
+  if (!store.allShardsComplete) {
+    const meta = {
+      rawRows: store.stats.rawRowsScanned,
+      sources: store.stats.sourcesIntegrated,
+      genAt: store.stats.generatedAt,
+    };
+    const targetBuckets: string[] = [];
 
-  if (filters.state) {
-    for (const b of store.manifestBuckets) {
-      if (b.endsWith(`-${filters.state}`) && !store.loadedBuckets.has(b)) {
-        targetBuckets.push(b);
+    if (filters.state) {
+      for (const b of store.manifestBuckets) {
+        if (b.endsWith(`-${filters.state}`) && !store.loadedBuckets.has(b)) {
+          targetBuckets.push(b);
+        }
+      }
+    } else if (filters.country) {
+      for (const b of store.manifestBuckets) {
+        if (b.startsWith(`${filters.country}-`) && !store.loadedBuckets.has(b)) {
+          targetBuckets.push(b);
+        }
       }
     }
-  } else if (filters.country) {
-    for (const b of store.manifestBuckets) {
-      if (b.startsWith(`${filters.country}-`) && !store.loadedBuckets.has(b)) {
-        targetBuckets.push(b);
-      }
+
+    if (targetBuckets.length > 0 && targetBuckets.length <= 16) {
+      await Promise.all(
+        targetBuckets.map((b) => loadShardBucket(store, b, meta))
+      );
+      emitProgress();
     }
   }
 
-  if (targetBuckets.length > 0 && targetBuckets.length <= 16) {
-    await Promise.all(
-      targetBuckets.map((b) => loadShardBucket(store, b, meta))
-    );
-    emitProgress();
-  }
+  await ensureCommercialLoadedForFilters(store, filters);
 }
 
 function buildQueryParamsFromFilters(
   activeFilters: SearchFilters,
   extra?: Record<string, string>
 ): URLSearchParams {
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     q: activeFilters.query.trim(),
     scope: activeFilters.scope,
     country: activeFilters.country || '',
@@ -725,9 +787,24 @@ function buildQueryParamsFromFilters(
     status: activeFilters.status,
     origin: activeFilters.origin || 'all',
     gpsOnly: activeFilters.gpsOnly ? 'true' : 'false',
+    ownersOnly: activeFilters.ownersOnly ? 'true' : 'false',
+    includeCommercial: activeFilters.includeCommercial ? 'true' : 'false',
     sort: activeFilters.sort,
     ...extra,
   });
+
+  if (activeFilters.bounds) {
+    const { south, west, north, east } = activeFilters.bounds;
+    params.set(
+      'bounds',
+      `${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}`
+    );
+  }
+  if (activeFilters.near) {
+    const { lat, lng, radiusKm } = activeFilters.near;
+    params.set('near', `${lat.toFixed(5)},${lng.toFixed(5)},${radiusKm}`);
+  }
+  return params;
 }
 
 export async function fetchMapsApiKey(): Promise<string> {
@@ -794,7 +871,7 @@ export async function searchDirectory(
 
 export async function fetchMapPoints(
   filters: SearchFilters,
-  limit = 350
+  limit = 650
 ): Promise<{ points: MapPoint[]; totalGpsMatching: number; sampled: boolean }> {
   const mode = await detectBackendMode();
   if (mode === 'api') {
@@ -852,7 +929,7 @@ export async function fetchMapPoints(
 export async function searchCities(
   query: string,
   country = '',
-  limit = 5
+  limit = 6
 ): Promise<TopCityEntry[]> {
   const mode = await detectBackendMode();
   if (mode === 'api') {
@@ -901,6 +978,7 @@ export async function exportDirectoryRecords(
   }
 
   const store = await initStaticStore();
+  await ensureRelevantShardsLoaded(store, filters);
   const filtered = filterAndSortIndexedRecords(
     store.indexed,
     filters,
@@ -927,7 +1005,6 @@ export async function resyncDirectory(): Promise<void> {
 export async function geocodeRecordClient(
   record: DirectoryRecord
 ): Promise<{ location?: ResolvedLocation; error?: string; quotaExceeded?: boolean }> {
-  // 1. Instant 0 ms exact GPS
   const directCoords = parseValidCoords(record.lat, record.lng);
   if (directCoords) {
     return {
@@ -971,7 +1048,6 @@ export async function geocodeRecordClient(
     return { location: payload.location };
   }
 
-  // Static GitHub Pages mode: direct OpenStreetMap Nominatim lookup
   const fullAddress = buildFullAddress(record);
   const queries = [
     fullAddress,
@@ -1056,7 +1132,6 @@ export async function computeRouteClient(
     };
   }
 
-  // Static GitHub Pages mode: direct OSRM public router
   const profile = mode === 'WALKING' ? 'foot' : 'driving';
   const url = `https://router.project-osrm.org/route/v1/${profile}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
   const res = await fetch(url, { signal: AbortSignal.timeout(10000) });

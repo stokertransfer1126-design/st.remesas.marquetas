@@ -317,4 +317,132 @@ test('v6 filters support country, origin, gpsOnly, owner search, and GPS sorting
   assert.equal(ownerMatch[0].id, 'DRV-CA-1');
 });
 
+test('v7 filters support ownersOnly, commercial gating, viewport bounds, and proximity radar', async () => {
+  const { hasOwnerName } = await import('./directoryLogic');
+
+  const samples: DirectoryRecord[] = [
+    {
+      id: 'CORE-MIAMI-OWNER',
+      name: 'ENVIOS DEL SOL',
+      address: '800 SW 8TH ST',
+      city: 'MIAMI',
+      state: 'FL',
+      postal_code: '33130',
+      country: 'US',
+      category: 'Agente de remesas',
+      providers: ['Ria', 'Barri'],
+      remittance_status: 'source_listed',
+      origin: 'both',
+      owner: 'CARLOS MENDOZA',
+      lat: 25.7655,
+      lng: -80.2078,
+      has_gps: true,
+    },
+    {
+      id: 'CORE-MIAMI-NO-OWNER',
+      name: 'SUPERMERCADO CALLE OCHO',
+      address: '1500 SW 8TH ST',
+      city: 'MIAMI',
+      state: 'FL',
+      postal_code: '33135',
+      country: 'US',
+      category: 'Supermercado',
+      providers: ['MoneyGram'],
+      remittance_status: 'source_listed',
+      origin: 'drive',
+      lat: 25.7658,
+      lng: -80.2195,
+      has_gps: true,
+    },
+    {
+      id: 'COMM-MX-1',
+      name: 'ABARROTES LA FRONTERA',
+      address: 'AV TECNOLOGICO 200',
+      city: 'MONTERREY',
+      state: 'NLE',
+      postal_code: '64700',
+      country: 'MX',
+      category: 'Abarrotes/minorista',
+      providers: [],
+      remittance_status: 'pending',
+      origin: 'commercial',
+      has_gps: false,
+    },
+  ];
+
+  assert.equal(hasOwnerName(samples[0]), true);
+  assert.equal(hasOwnerName(samples[1]), false);
+
+  const indexed = samples.map(indexRecord);
+
+  // Commercial excluded by default
+  const defaultRes = filterAndSortIndexedRecords(indexed, {
+    query: '',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    sort: 'priority',
+  });
+  assert.equal(defaultRes.length, 2);
+
+  // Commercial included when includeCommercial is true
+  const withComm = filterAndSortIndexedRecords(indexed, {
+    query: '',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    includeCommercial: true,
+    sort: 'priority',
+  });
+  assert.equal(withComm.length, 3);
+
+  // ownersOnly returns strictly records with documented owners
+  const ownersRes = filterAndSortIndexedRecords(indexed, {
+    query: '',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    ownersOnly: true,
+    sort: 'owner',
+  });
+  assert.equal(ownersRes.length, 1);
+  assert.equal(ownersRes[0].id, 'CORE-MIAMI-OWNER');
+
+  // Viewport bounds filter restricts to exact bounding box
+  const boundedRes = filterAndSortIndexedRecords(indexed, {
+    query: '',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    bounds: { south: 25.76, west: -80.21, north: 25.77, east: -80.20 },
+    sort: 'priority',
+  });
+  assert.equal(boundedRes.length, 1);
+  assert.equal(boundedRes[0].id, 'CORE-MIAMI-OWNER');
+
+  // Proximity radar filters by radiusKm and sorts nearest-first
+  const radarRes = filterAndSortIndexedRecords(indexed, {
+    query: '',
+    scope: 'all',
+    state: '',
+    provider: '',
+    category: '',
+    status: 'all',
+    near: { lat: 25.7658, lng: -80.219, radiusKm: 5 },
+    sort: 'priority',
+  });
+  assert.equal(radarRes.length, 2);
+  assert.equal(radarRes[0].id, 'CORE-MIAMI-NO-OWNER');
+  assert.equal(radarRes[1].id, 'CORE-MIAMI-OWNER');
+});
+
+
 

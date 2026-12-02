@@ -759,6 +759,18 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                 <div className="truncate text-sm font-semibold text-white">
                   {selectedRecord.name}
                 </div>
+                {selectedRecord.owner && selectedRecord.owner.trim().length > 1 && (
+                  <div className="mt-1">
+                    <span className="owner-badge">
+                      <span className="owner-emojis" aria-hidden="true">
+                        🤑💸💵
+                      </span>
+                      <span className="owner-luminescent truncate max-w-[240px] text-xs">
+                        {selectedRecord.owner}
+                      </span>
+                    </span>
+                  </div>
+                )}
                 <p className="mt-0.5 text-xs text-slate-300">
                   {selectedLocation.formattedAddress ||
                     `${selectedRecord.address}, ${selectedRecord.city}, ${selectedRecord.state} ${selectedRecord.postal_code}`}

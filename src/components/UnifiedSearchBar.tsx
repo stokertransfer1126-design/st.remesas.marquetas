@@ -4,7 +4,7 @@ import {
   Check,
   Clock,
   Crosshair,
-  Globe2,
+  Database,
   MapPin,
   Radar,
   RotateCcw,
@@ -32,6 +32,7 @@ import type {
 import {
   getOriginDisplayLabel,
   getStateDisplayName,
+  hasOwnerName,
   normalizeText,
   parseRecentSearchesJson,
   RECENT_SEARCHES_STORAGE_KEY,
@@ -54,14 +55,12 @@ const QUICK_CITY_PICKS: Array<{
   state: string;
   country: string;
 }> = [
-  { label: 'Charlotte, NC', query: 'Charlotte', state: 'NC', country: 'US' },
   { label: 'Miami, FL', query: 'Miami', state: 'FL', country: 'US' },
-  { label: 'Los Angeles, CA', query: 'Los Angeles', state: 'CA', country: 'US' },
   { label: 'Houston, TX', query: 'Houston', state: 'TX', country: 'US' },
-  { label: 'Atlanta, GA', query: 'Atlanta', state: 'GA', country: 'US' },
+  { label: 'Los Angeles, CA', query: 'Los Angeles', state: 'CA', country: 'US' },
+  { label: 'Charlotte, NC', query: 'Charlotte', state: 'NC', country: 'US' },
   { label: 'Toronto, ON', query: 'Toronto', state: 'ON', country: 'CA' },
   { label: 'Monterrey, NLE', query: 'Monterrey', state: 'NLE', country: 'MX' },
-  { label: 'San Juan, PR', query: 'San Juan', state: 'PR', country: 'PR' },
 ];
 
 interface UnifiedSearchBarProps {
@@ -73,6 +72,9 @@ interface UnifiedSearchBarProps {
   totalAll: number;
   totalPriority: number;
   totalWithGps: number;
+  totalWithOwner: number;
+  totalCommercialAvailable: number;
+  commercialStreaming?: boolean;
   quickMatches: DirectoryRecord[];
   onSelectRecord: (record: DirectoryRecord) => void;
   onSelectGooglePlace: (placeFocus: SelectedPlaceFocus) => void;
@@ -145,7 +147,7 @@ const GooglePlacesSuggestions: React.FC<GooglePlacesSuggestionsProps> = ({
 
   return (
     <div className="p-2">
-      <div className="flex items-center justify-between px-2.5 py-1 text-xs font-medium text-amber-300/90">
+      <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-amber-300/90">
         <span>Explorar zona en Google Maps</span>
         {isLoading && <span className="text-slate-500">Buscando…</span>}
       </div>
@@ -180,11 +182,13 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   filters,
   onFiltersChange,
   onResetFilters,
-  priorityStates,
   facets,
   totalAll,
   totalPriority,
   totalWithGps,
+  totalWithOwner,
+  totalCommercialAvailable,
+  commercialStreaming = false,
   quickMatches,
   onSelectRecord,
   onSelectGooglePlace,
@@ -193,6 +197,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   mapsAvailable,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
   const [hasPlaceItems, setHasPlaceItems] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -209,7 +214,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Global keyboard shortcut: Cmd/Ctrl + K or "/" focuses the search input
+  // Global keyboard shortcut: Cmd/Ctrl + K or "/" focuses search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -234,7 +239,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Live city suggestions from 3,500+ indexed localities in manifest.json
+  // Live city suggestions from 3,500+ indexed localities
   useEffect(() => {
     const q = filters.query.trim();
     if (!dropdownOpen || q.length < 2) {
@@ -250,7 +255,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
         .catch(() => {
           if (!cancelled) setCitySuggestions([]);
         });
-    }, 110);
+    }, 90);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -261,20 +266,20 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     const shareUrl = window.location.href;
     const shareTitle = filters.query.trim()
       ? `ST Remesas · ${filters.query.trim()}`
-      : 'ST Remesas · Directorio Unificado y Minimapa';
+      : 'ST Remesas · Base Maestra y Minimapa';
 
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(shareUrl);
         setLinkCopied(true);
-        window.setTimeout(() => setLinkCopied(false), 2400);
+        window.setTimeout(() => setLinkCopied(false), 2200);
         return;
       }
       if (navigator.share) {
         await navigator.share({ title: shareTitle, url: shareUrl });
       }
     } catch {
-      // ignore cancellation
+      // ignore
     }
   }, [filters.query]);
 
@@ -290,7 +295,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
         );
       }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, []);
 
@@ -331,10 +336,6 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
       return next;
     });
   }, []);
-
-  const handleClearAllRecent = useCallback(() => {
-    persistRecentSearches([]);
-  }, [persistRecentSearches]);
 
   const handleSelectRecordWithHistory = useCallback(
     (record: DirectoryRecord) => {
@@ -453,24 +454,6 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  const hasActiveFilters =
-    Boolean(filters.query.trim()) ||
-    Boolean(filters.country) ||
-    Boolean(filters.state) ||
-    Boolean(filters.provider) ||
-    Boolean(filters.category) ||
-    filters.status !== 'all' ||
-    (filters.origin && filters.origin !== 'all') ||
-    Boolean(filters.gpsOnly) ||
-    filters.scope !== 'all';
-
-  const activeAdvancedCount = [
-    filters.state && !priorityStates.some((p) => p.code === filters.state),
-    filters.provider,
-    filters.category,
-    filters.status !== 'all',
-  ].filter(Boolean).length;
-
   const matchingRecentSearches = useMemo(() => {
     const trimmed = normalizeText(filters.query);
     if (!trimmed) return recentSearches;
@@ -482,6 +465,53 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     );
   }, [filters.query, recentSearches]);
 
+  // Unified navigable items list for ArrowUp / ArrowDown keyboard control
+  const navigableItems = useMemo(() => {
+    const list: Array<
+      | { type: 'recent'; item: RecentSearchEntry }
+      | { type: 'city'; item: TopCityEntry }
+      | { type: 'record'; item: DirectoryRecord }
+    > = [];
+    for (const r of matchingRecentSearches) list.push({ type: 'recent', item: r });
+    for (const c of citySuggestions) list.push({ type: 'city', item: c });
+    if (filters.query.trim().length >= 2) {
+      for (const rec of quickMatches.slice(0, 5)) {
+        list.push({ type: 'record', item: rec });
+      }
+    }
+    return list;
+  }, [matchingRecentSearches, citySuggestions, filters.query, quickMatches]);
+
+  useEffect(() => {
+    setActiveSuggestionIdx(-1);
+  }, [filters.query, dropdownOpen]);
+
+  const hasActiveFilters =
+    Boolean(filters.query.trim()) ||
+    Boolean(filters.country) ||
+    Boolean(filters.state) ||
+    Boolean(filters.provider) ||
+    Boolean(filters.category) ||
+    filters.status !== 'all' ||
+    (filters.origin && filters.origin !== 'all') ||
+    Boolean(filters.gpsOnly) ||
+    Boolean(filters.ownersOnly) ||
+    Boolean(filters.includeCommercial) ||
+    Boolean(filters.bounds) ||
+    Boolean(filters.near) ||
+    filters.scope !== 'all';
+
+  const activeSecondaryCount = [
+    filters.state,
+    filters.provider,
+    filters.category,
+    filters.status !== 'all',
+    filters.origin && filters.origin !== 'all',
+  ].filter(Boolean).length;
+
+  const showEmptyQuickPicks =
+    dropdownOpen && !filters.query.trim() && matchingRecentSearches.length === 0;
+
   const hasQuerySuggestions =
     filters.query.trim().length >= 2 &&
     (citySuggestions.length > 0 ||
@@ -489,7 +519,8 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
       (mapsAvailable && (hasPlaceItems || filters.query.trim().length >= 3)));
 
   const showDropdown =
-    dropdownOpen && (matchingRecentSearches.length > 0 || hasQuerySuggestions);
+    dropdownOpen &&
+    (showEmptyQuickPicks || matchingRecentSearches.length > 0 || hasQuerySuggestions);
 
   const countryCountMap = useMemo(() => {
     const m: Record<string, number> = {};
@@ -497,28 +528,26 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     return m;
   }, [facets.countries]);
 
-  const originCountMap = useMemo(() => {
-    const m: Record<string, number> = {};
-    for (const o of facets.origins || []) m[o.code] = o.count;
-    return m;
-  }, [facets.origins]);
+  const totalUniverseCount = filters.includeCommercial
+    ? totalAll
+    : totalAll + totalCommercialAvailable;
 
   return (
     <section
       id="buscador"
-      aria-label="Buscador unificado ST Remesas Ultra v6"
-      className="surface-panel rounded-2xl p-4 sm:p-5"
+      aria-label="Buscador minimalista ST Remesas Ultra v7"
+      className="space-y-2.5"
     >
-      {/* Row 1: Global Command Search Input + Action Controls */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div ref={containerRef} className="relative flex-1">
-          <label htmlFor="st-unified-search" className="sr-only">
-            Buscar negocio, ciudad, dirección, código postal, teléfono o titular
-          </label>
-          <div className="relative flex items-center">
+      {/* Row 1: Minimalist Command Bar */}
+      <div ref={containerRef} className="relative">
+        <div className="command-bar-shell flex flex-col rounded-2xl sm:flex-row sm:items-center">
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <label htmlFor="st-unified-search" className="sr-only">
+              Buscar comercio, propietario, ciudad, código postal, teléfono o remesadora
+            </label>
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 h-4 w-4 text-teal-400/80"
+              className="pointer-events-none ml-4 h-4 w-4 shrink-0 text-teal-400"
             />
             <input
               ref={inputRef}
@@ -537,63 +566,187 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                 if (e.key === 'Escape') {
                   setDropdownOpen(false);
                   inputRef.current?.blur();
+                } else if (e.key === 'ArrowDown' && navigableItems.length > 0) {
+                  e.preventDefault();
+                  setDropdownOpen(true);
+                  setActiveSuggestionIdx((prev) =>
+                    prev + 1 >= navigableItems.length ? 0 : prev + 1
+                  );
+                } else if (e.key === 'ArrowUp' && navigableItems.length > 0) {
+                  e.preventDefault();
+                  setActiveSuggestionIdx((prev) =>
+                    prev <= 0 ? navigableItems.length - 1 : prev - 1
+                  );
                 } else if (e.key === 'Enter') {
+                  if (
+                    dropdownOpen &&
+                    activeSuggestionIdx >= 0 &&
+                    activeSuggestionIdx < navigableItems.length
+                  ) {
+                    e.preventDefault();
+                    const chosen = navigableItems[activeSuggestionIdx];
+                    if (chosen.type === 'recent') handleApplyRecentEntry(chosen.item);
+                    else if (chosen.type === 'city')
+                      handleSelectCitySuggestion(chosen.item);
+                    else handleSelectRecordWithHistory(chosen.item);
+                    return;
+                  }
                   handleCommitTypedQuery();
                   setDropdownOpen(false);
                 }
               }}
-              placeholder="Buscar negocio, ciudad, código postal, teléfono, titular o remesadora…"
-              className="h-12 w-full rounded-xl border border-slate-700/80 bg-[#080d14] pl-10 pr-20 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:border-teal-400/70 focus:outline-none focus:ring-2 focus:ring-teal-400/20"
+              placeholder="Buscar comercio, propietario, ciudad, CP, teléfono o remesadora…"
+              className="h-13 w-full bg-transparent pl-3 pr-16 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
-            <div className="absolute right-2.5 flex items-center gap-1.5">
+
+            <div className="absolute right-3 flex items-center gap-1.5">
               {filters.query ? (
                 <button
                   type="button"
-                  aria-label="Limpiar búsqueda"
+                  aria-label="Limpiar texto"
                   onClick={() => {
                     onFiltersChange({ query: '' });
                     setHasPlaceItems(false);
+                    inputRef.current?.focus();
                   }}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
                 >
                   <X className="h-4 w-4" />
                 </button>
               ) : (
-                <kbd className="hidden sm:inline-flex items-center rounded-md border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                <kbd className="hidden md:inline-flex items-center rounded-md border border-slate-800 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                   ⌘K
                 </kbd>
               )}
             </div>
           </div>
 
-          {/* Unified Autocomplete Dropdown */}
-          {showDropdown && (
-            <div
-              role="listbox"
-              aria-label="Sugerencias de localidades y negocios"
-              className="absolute left-0 right-0 top-[calc(100%+6px)] z-[600] max-h-[70vh] overflow-y-auto rounded-xl border border-slate-700/90 bg-[#0d141f] shadow-2xl shadow-black/75"
+          {/* Integrated Minimalist Action Segment */}
+          <div className="flex items-center justify-end gap-1 border-t border-slate-800/70 px-2 py-1.5 sm:border-l sm:border-t-0 sm:py-0">
+            <button
+              type="button"
+              onClick={onRequestMyLocation}
+              disabled={isLocatingUser}
+              title="Buscar cerca de mi ubicación GPS"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800/75 hover:text-white disabled:opacity-50 whitespace-nowrap"
             >
-              {matchingRecentSearches.length > 0 && (
-                <div className="border-b border-slate-800/90 p-2">
-                  <div className="flex items-center justify-between px-2.5 py-1 text-xs font-medium text-slate-400">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5 text-teal-400" />
-                      <span>Recientes</span>
-                    </span>
+              <Crosshair className="h-3.5 w-3.5 text-teal-400" />
+              <span>{isLocatingUser ? 'Ubicando…' : 'Cerca de mí'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAdvancedFilters((prev) => !prev)}
+              aria-expanded={showAdvancedFilters}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                showAdvancedFilters || activeSecondaryCount > 0
+                  ? 'bg-teal-500/15 text-teal-200'
+                  : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filtros</span>
+              {activeSecondaryCount > 0 && (
+                <span className="rounded-full bg-teal-400/20 px-1.5 py-0.2 font-mono text-[10px] text-teal-200 tabular-nums">
+                  {activeSecondaryCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShareLink()}
+              title="Copiar enlace directo a esta vista"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                linkCopied
+                  ? 'bg-emerald-500/15 text-emerald-200'
+                  : 'text-slate-400 hover:bg-slate-800/75 hover:text-slate-100'
+              }`}
+            >
+              {linkCopied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden lg:inline">
+                {linkCopied ? 'Copiado' : 'Compartir'}
+              </span>
+            </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                title="Restablecer todos los filtros"
+                className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800/75 hover:text-rose-200 whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">Limpiar</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Minimalist Command Palette Dropdown */}
+        {showDropdown && (
+          <div
+            role="listbox"
+            aria-label="Sugerencias rápidas"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-[600] max-h-[70vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#0b111b]/98 shadow-2xl shadow-black/80 backdrop-blur-xl"
+          >
+            {showEmptyQuickPicks && (
+              <div className="p-3">
+                <div className="mb-2 px-1 text-[11px] font-medium text-slate-400">
+                  Ciudades frecuentes · usa ↑↓ y Enter para navegar
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_CITY_PICKS.map((pick) => (
                     <button
+                      key={pick.label}
                       type="button"
-                      onClick={handleClearAllRecent}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-400 transition-colors hover:bg-slate-800 hover:text-rose-300"
+                      onClick={() => {
+                        onFiltersChange({
+                          query: pick.query,
+                          state: pick.state,
+                          country: pick.country,
+                          scope: 'all',
+                        });
+                        setDropdownOpen(false);
+                      }}
+                      className="rounded-lg border border-slate-800 bg-[#070b11] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-teal-500/40 hover:text-teal-200"
                     >
-                      <Trash2 className="h-3 w-3" />
-                      <span>Borrar</span>
+                      {pick.label}
                     </button>
-                  </div>
-                  <ul>
-                    {matchingRecentSearches.map((item) => (
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {matchingRecentSearches.length > 0 && (
+              <div className="border-b border-slate-800/80 p-2">
+                <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-teal-400" />
+                    <span>Recientes</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => persistRecentSearches([])}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-500 transition-colors hover:bg-slate-800 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Borrar</span>
+                  </button>
+                </div>
+                <ul>
+                  {matchingRecentSearches.map((item, idx) => {
+                    const isHighlighted = activeSuggestionIdx === idx;
+                    return (
                       <li
                         key={item.id}
-                        className="group flex items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors hover:bg-slate-800/80"
+                        className={`group flex items-center justify-between gap-1 rounded-xl pr-1.5 transition-colors ${
+                          isHighlighted ? 'bg-slate-800/90' : 'hover:bg-slate-800/70'
+                        }`}
                       >
                         <button
                           type="button"
@@ -627,23 +780,29 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
-              {citySuggestions.length > 0 && (
-                <div className="border-b border-slate-800/90 p-2">
-                  <div className="px-2.5 py-1 text-xs font-medium text-emerald-300/90">
-                    Localidades en el catálogo (3,500+ ciudades)
-                  </div>
-                  <ul>
-                    {citySuggestions.map((c) => (
+            {citySuggestions.length > 0 && (
+              <div className="border-b border-slate-800/80 p-2">
+                <div className="px-2.5 py-1 text-[11px] font-medium text-emerald-300/90">
+                  Localidades indexadas
+                </div>
+                <ul>
+                  {citySuggestions.map((c, cIdx) => {
+                    const globalIdx = matchingRecentSearches.length + cIdx;
+                    const isHighlighted = activeSuggestionIdx === globalIdx;
+                    return (
                       <li key={`${c.country}-${c.state}-${c.city}`}>
                         <button
                           type="button"
                           onClick={() => handleSelectCitySuggestion(c)}
-                          className="flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-slate-800/80"
+                          className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            isHighlighted ? 'bg-slate-800/90' : 'hover:bg-slate-800/70'
+                          }`}
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <Building2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -661,216 +820,237 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                           </span>
                         </button>
                       </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
 
-              {filters.query.trim().length >= 2 && quickMatches.length > 0 && (
-                <div className="border-b border-slate-800/90 p-2">
-                  <div className="px-2.5 py-1 text-xs font-medium text-slate-400">
-                    Negocios coincidentes
-                  </div>
-                  <ul>
-                    {quickMatches.slice(0, 4).map((rec) => (
+            {filters.query.trim().length >= 2 && quickMatches.length > 0 && (
+              <div className="border-b border-slate-800/80 p-2">
+                <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                  Comercios y propietarios coincidentes
+                </div>
+                <ul>
+                  {quickMatches.slice(0, 5).map((rec, rIdx) => {
+                    const globalIdx =
+                      matchingRecentSearches.length + citySuggestions.length + rIdx;
+                    const isHighlighted = activeSuggestionIdx === globalIdx;
+                    const recHasOwner = hasOwnerName(rec);
+                    return (
                       <li key={rec.id}>
                         <button
                           type="button"
                           onClick={() => handleSelectRecordWithHistory(rec)}
-                          className="flex w-full items-start justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-slate-800/80"
+                          className={`flex w-full items-start justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            isHighlighted ? 'bg-slate-800/90' : 'hover:bg-slate-800/70'
+                          }`}
                         >
                           <div className="flex min-w-0 items-start gap-2.5">
                             <Store className="mt-0.5 h-4 w-4 shrink-0 text-teal-400" />
                             <div className="min-w-0">
-                              <div className="truncate text-sm font-medium text-slate-100">
-                                {rec.name}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-sm font-medium text-slate-100">
+                                  {rec.name}
+                                </span>
+                                {recHasOwner && rec.owner && (
+                                  <span className="inline-flex items-center gap-1 text-xs">
+                                    <span className="owner-emojis" aria-hidden="true">
+                                      🤑💸💵
+                                    </span>
+                                    <span className="owner-luminescent truncate max-w-[180px]">
+                                      {rec.owner}
+                                    </span>
+                                  </span>
+                                )}
                               </div>
                               <div className="truncate text-xs text-slate-400">
                                 {rec.address}, {rec.city}, {rec.state} {rec.postal_code}
                               </div>
                             </div>
                           </div>
-                          <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                          <span className="text-[10px] font-medium text-slate-500 shrink-0">
                             {getOriginDisplayLabel(rec.origin)}
                           </span>
                         </button>
                       </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {mapsAvailable && filters.query.trim().length >= 3 && (
-                <GooglePlacesSuggestions
-                  query={filters.query}
-                  enabled={dropdownOpen}
-                  onSelectGooglePlace={handleSelectGooglePlaceWithHistory}
-                  onCloseDropdown={() => setDropdownOpen(false)}
-                  onAvailabilityChange={setHasPlaceItems}
-                />
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Right Primary Controls */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onRequestMyLocation}
-            disabled={isLocatingUser}
-            className="inline-flex h-12 items-center gap-2 rounded-xl border border-slate-700/80 bg-[#080d14] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-teal-400/60 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <Crosshair className="h-3.5 w-3.5 text-teal-400" />
-            <span>{isLocatingUser ? 'Ubicando…' : 'Mi ubicación'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowAdvancedFilters((prev) => !prev)}
-            aria-expanded={showAdvancedFilters}
-            className={`inline-flex h-12 items-center gap-2 rounded-xl border px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              showAdvancedFilters || activeAdvancedCount > 0
-                ? 'border-teal-400/50 bg-teal-500/12 text-teal-200'
-                : 'border-slate-700/80 bg-[#080d14] text-slate-200 hover:border-slate-600'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>
-              Filtros{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleShareLink()}
-            title="Copiar enlace directo a esta búsqueda"
-            className={`inline-flex h-12 items-center gap-2 rounded-xl border px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              linkCopied
-                ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
-                : 'border-slate-700/80 bg-[#080d14] text-slate-200 hover:border-teal-400/60 hover:text-white'
-            }`}
-          >
-            {linkCopied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Copiado</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="h-3.5 w-3.5 text-teal-400" />
-                <span>Compartir</span>
-              </>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
-          </button>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="inline-flex h-12 items-center gap-1.5 rounded-xl border border-slate-800 bg-transparent px-3 text-xs font-medium text-slate-400 transition-colors hover:border-slate-700 hover:text-slate-100 whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Limpiar</span>
-            </button>
-          )}
-        </div>
+            {mapsAvailable && filters.query.trim().length >= 3 && (
+              <GooglePlacesSuggestions
+                query={filters.query}
+                enabled={dropdownOpen}
+                onSelectGooglePlace={handleSelectGooglePlaceWithHistory}
+                onCloseDropdown={() => setDropdownOpen(false)}
+                onAvailabilityChange={setHasPlaceItems}
+              />
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Row 2: Country / Scope Segmented Selector + Priority States */}
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3.5">
+      {/* Row 2: Minimalist Single-Line Precision Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        {/* Clean Country / Scope Tabs */}
         <div
           role="group"
-          aria-label="Alcance geográfico y países"
-          className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-800/90 bg-[#080d14] p-1"
+          aria-label="Región geográfica"
+          className="flex flex-wrap items-center gap-1"
         >
-          <button
-            type="button"
-            onClick={() =>
-              onFiltersChange({ scope: 'all', country: '', state: '' })
-            }
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              filters.scope === 'all' && !filters.country && !filters.state
-                ? 'bg-teal-500/20 text-teal-200'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <Globe2 className="h-3.5 w-3.5" />
-            <span>Todos</span>
-            <span className="font-mono text-[10px] opacity-75 tabular-nums">
-              {totalAll.toLocaleString('es-MX')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onFiltersChange({ scope: 'priority', country: '', state: '' })
-            }
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              filters.scope === 'priority' && !filters.state && !filters.country
-                ? 'bg-teal-500/20 text-teal-200'
-                : 'text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <span>Prioritarios (NC·CA·FL·GA)</span>
-            <span className="font-mono text-[10px] opacity-75 tabular-nums">
-              {totalPriority.toLocaleString('es-MX')}
-            </span>
-          </button>
-
           {(
             [
-              { code: 'US', label: 'EE. UU.' },
-              { code: 'CA', label: 'Canadá' },
-              { code: 'MX', label: 'México' },
-              { code: 'PR', label: 'Puerto Rico' },
+              {
+                key: 'all',
+                label: 'Todo',
+                count: totalAll,
+                active: filters.scope === 'all' && !filters.country && !filters.state,
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: '', state: '' }),
+              },
+              {
+                key: 'US',
+                label: 'EE. UU.',
+                count: countryCountMap.US || 0,
+                active: filters.country === 'US' && !filters.state,
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'US', state: '' }),
+              },
+              {
+                key: 'CA',
+                label: 'Canadá',
+                count: countryCountMap.CA || 0,
+                active: filters.country === 'CA' && !filters.state,
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'CA', state: '' }),
+              },
+              {
+                key: 'MX',
+                label: 'México',
+                count: countryCountMap.MX || 0,
+                active: filters.country === 'MX' && !filters.state,
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'MX', state: '' }),
+              },
+              {
+                key: 'PR',
+                label: 'Puerto Rico',
+                count: countryCountMap.PR || 0,
+                active: filters.country === 'PR' && !filters.state,
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'PR', state: '' }),
+              },
+              {
+                key: 'priority',
+                label: 'Prioritarios',
+                count: totalPriority,
+                active:
+                  filters.scope === 'priority' && !filters.state && !filters.country,
+                onClick: () =>
+                  onFiltersChange({ scope: 'priority', country: '', state: '' }),
+              },
             ] as const
-          ).map((c) => {
-            const count = countryCountMap[c.code] || 0;
-            if (count === 0) return null;
-            const active = filters.country === c.code && !filters.state;
+          ).map((tab) => {
+            if (tab.key !== 'all' && tab.key !== 'priority' && tab.count === 0) {
+              return null;
+            }
             return (
               <button
-                key={c.code}
+                key={tab.key}
                 type="button"
-                onClick={() =>
-                  onFiltersChange({ scope: 'all', country: c.code, state: '' })
-                }
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-teal-500/20 text-teal-200'
-                    : 'text-slate-400 hover:text-slate-100'
+                onClick={tab.onClick}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  tab.active
+                    ? 'bg-slate-800/95 text-white shadow-xs'
+                    : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
                 }`}
               >
-                <span>{c.label}</span>
-                <span className="font-mono text-[10px] opacity-70 tabular-nums">
-                  {count.toLocaleString('es-MX')}
-                </span>
+                <span>{tab.label}</span>
+                {tab.count > 0 && (
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    {tab.count.toLocaleString('es-MX')}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
-        {/* Inline GPS Exacto toggle + Sort */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* High-Signal Precision Toggles + Sort */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Luminescent Owners Filter */}
+          <button
+            type="button"
+            onClick={() => onFiltersChange({ ownersOnly: !filters.ownersOnly })}
+            aria-pressed={Boolean(filters.ownersOnly)}
+            title="Mostrar únicamente registros con nombre de propietario o titular documentado"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all whitespace-nowrap ${
+              filters.ownersOnly
+                ? 'border-[#b8ff57]/60 bg-[#173623]/75 text-[#d7ff94] shadow-[0_0_16px_-4px_rgba(184,255,87,0.45)]'
+                : 'border-slate-800/90 bg-[#090e16] text-slate-300 hover:border-[#b8ff57]/40 hover:text-[#d7ff94]'
+            }`}
+          >
+            <span className="owner-emojis" aria-hidden="true">
+              🤑💸💵
+            </span>
+            <span className={filters.ownersOnly ? 'owner-luminescent' : ''}>
+              Propietarios
+            </span>
+            {totalWithOwner > 0 && (
+              <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                {totalWithOwner.toLocaleString('es-MX')}
+              </span>
+            )}
+          </button>
+
+          {/* Exact GPS Toggle */}
           <button
             type="button"
             onClick={() => onFiltersChange({ gpsOnly: !filters.gpsOnly })}
             aria-pressed={Boolean(filters.gpsOnly)}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
               filters.gpsOnly
                 ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                : 'border-slate-700/80 bg-[#080d14] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200'
+                : 'border-slate-800/90 bg-[#090e16] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200'
             }`}
           >
             <Radar className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Solo GPS exacto</span>
-            <span className="font-mono text-[10px] opacity-80 tabular-nums">
+            <span>GPS</span>
+            <span className="font-mono text-[10px] opacity-75 tabular-nums">
               {totalWithGps.toLocaleString('es-MX')}
             </span>
           </button>
 
+          {/* Consolidated Commercial Universe Toggle (+403k -> 518k) */}
+          {totalCommercialAvailable > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onFiltersChange({ includeCommercial: !filters.includeCommercial })
+              }
+              aria-pressed={Boolean(filters.includeCommercial)}
+              title="Incluir las 403,358 fichas adicionales del catálogo comercial consolidado"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                filters.includeCommercial
+                  ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-800/90 bg-[#090e16] text-slate-400 hover:border-cyan-500/40 hover:text-cyan-200'
+              }`}
+            >
+              <Database className="h-3.5 w-3.5 text-cyan-400" />
+              <span>
+                {commercialStreaming
+                  ? 'Cargando 518k…'
+                  : filters.includeCommercial
+                    ? ` Universo ${totalUniverseCount.toLocaleString('es-MX')}`
+                    : '+ Base 518k'}
+              </span>
+            </button>
+          )}
+
+          {/* Minimalist Sort Select */}
           <select
             id="filter-sort"
             aria-label="Ordenar resultados"
@@ -880,111 +1060,97 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                 sort: e.target.value as SearchFilters['sort'],
               })
             }
-            className="h-9 rounded-lg border border-slate-700/80 bg-[#080d14] px-2.5 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+            className="h-8 rounded-lg border border-slate-800/90 bg-[#090e16] px-2.5 text-xs text-slate-300 focus:border-teal-400/60 focus:outline-none"
           >
-            <option value="priority">Orden: Prioridad operativa</option>
-            <option value="gps">Orden: GPS exacto primero</option>
+            <option value="priority">Orden: Relevancia</option>
+            <option value="owner">Orden: Propietario primero</option>
+            <option value="gps">Orden: GPS exacto</option>
             <option value="city">Orden: Ciudad (A–Z)</option>
             <option value="name">Orden: Nombre (A–Z)</option>
           </select>
         </div>
       </div>
 
-      {/* Row 3: Origin Filter Strip + Quick Top Cities */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800/60 pt-3">
-        {/* Source Origin Filter */}
-        <div
-          role="group"
-          aria-label="Filtrar por fuente de datos"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          <span className="pr-0.5 text-[11px] font-medium text-slate-500">
-            Fuente:
-          </span>
-          {(
-            [
-              { code: 'all', label: 'Todas', dot: '' },
-              { code: 'both', label: 'ST + Drive', dot: 'bg-emerald-500' },
-              { code: 'drive', label: 'Google Drive', dot: 'bg-amber-500' },
-              { code: 'github', label: 'Base GitHub', dot: 'bg-sky-400' },
-              { code: 'vercel', label: 'Vercel', dot: 'bg-teal-500' },
-            ] as const
-          ).map((orig) => {
-            const active = (filters.origin || 'all') === orig.code;
-            const count =
-              orig.code === 'all' ? totalAll : originCountMap[orig.code] || 0;
-            return (
-              <button
-                key={orig.code}
-                type="button"
-                onClick={() =>
-                  onFiltersChange({
-                    origin: orig.code as 'all' | RecordOrigin,
-                  })
-                }
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'border-teal-400/45 bg-teal-500/15 text-teal-100'
-                    : 'border-slate-800 bg-[#080d14] text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                }`}
-              >
-                {orig.dot && (
-                  <span className={`h-2 w-2 rounded-full ${orig.dot}`} />
-                )}
-                <span>{orig.label}</span>
-                {orig.code !== 'all' && count > 0 && (
-                  <span className="font-mono text-[10px] opacity-70 tabular-nums">
-                    {count.toLocaleString('es-MX')}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+      {/* Active Secondary Filter Chips (only shown when active, keeping default UI ultra-clean) */}
+      {(filters.state ||
+        filters.provider ||
+        filters.category ||
+        (filters.origin && filters.origin !== 'all') ||
+        filters.bounds ||
+        filters.near) && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {filters.state && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ state: '' })}
+              className="inline-flex items-center gap-1 rounded-md border border-teal-500/35 bg-teal-500/10 px-2 py-0.5 text-[11px] font-medium text-teal-200 hover:bg-teal-500/20"
+            >
+              <span>Estado: {filters.state}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {filters.provider && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ provider: '' })}
+              className="inline-flex items-center gap-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+            >
+              <span>Red: {filters.provider}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {filters.category && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ category: '' })}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            >
+              <span>Giro: {filters.category}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {filters.origin && filters.origin !== 'all' && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ origin: 'all' })}
+              className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/20"
+            >
+              <span>Fuente: {getOriginDisplayLabel(filters.origin)}</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {filters.bounds && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ bounds: null })}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20"
+            >
+              <span>Área del mapa activa</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
+          {filters.near && (
+            <button
+              type="button"
+              onClick={() => onFiltersChange({ near: null })}
+              className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[11px] font-medium text-sky-200 hover:bg-sky-500/20"
+            >
+              <span>Radio {filters.near.radiusKm} km</span>
+              <X className="h-3 w-3" />
+            </button>
+          )}
         </div>
+      )}
 
-        {/* Quick Cities Strip */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="pr-0.5 text-[11px] font-medium text-slate-500">
-            Rápido:
-          </span>
-          {QUICK_CITY_PICKS.slice(0, 6).map((pick) => {
-            const active =
-              normalizeText(filters.query) === normalizeText(pick.query) &&
-              filters.state === pick.state;
-            return (
-              <button
-                key={pick.label}
-                type="button"
-                onClick={() =>
-                  onFiltersChange({
-                    query: pick.query,
-                    state: pick.state,
-                    country: pick.country,
-                    scope: 'all',
-                  })
-                }
-                className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-amber-500/20 text-amber-200'
-                    : 'bg-slate-900/70 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                {pick.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Collapsible Advanced Filters Row */}
+      {/* Collapsible Secondary Filters Drawer */}
       {showAdvancedFilters && (
-        <div className="mt-3.5 grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="surface-panel grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label
               htmlFor="filter-state"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-[11px] font-medium text-slate-400"
             >
-              Estado / Provincia ({facets.states.length} disponibles)
+              Estado / Provincia ({facets.states.length})
             </label>
             <select
               id="filter-state"
@@ -996,9 +1162,9 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                   scope: code ? 'all' : filters.scope,
                 });
               }}
-              className="h-10 w-full rounded-xl border border-slate-700/80 bg-[#080d14] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+              className="h-9.5 w-full rounded-xl border border-slate-800 bg-[#070b11] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
             >
-              <option value="">Todos los estados y provincias</option>
+              <option value="">Todos los estados</option>
               {facets.states.map((st) => (
                 <option key={st.code} value={st.code}>
                   {st.name} ({st.code}) — {st.count.toLocaleString('es-MX')}
@@ -1010,18 +1176,18 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
           <div>
             <label
               htmlFor="filter-provider"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-[11px] font-medium text-slate-400"
             >
-              Compañía / Red de remesas
+              Red de remesas / MSB
             </label>
             <select
               id="filter-provider"
               value={filters.provider}
               onChange={(e) => onFiltersChange({ provider: e.target.value })}
-              className="h-10 w-full rounded-xl border border-slate-700/80 bg-[#080d14] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+              className="h-9.5 w-full rounded-xl border border-slate-800 bg-[#070b11] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
             >
-              <option value="">Todas las remesadoras</option>
-              {facets.providers.slice(0, 40).map((prov) => (
+              <option value="">Todas las redes</option>
+              {facets.providers.slice(0, 50).map((prov) => (
                 <option key={prov.name} value={prov.name}>
                   {prov.name} ({prov.count.toLocaleString('es-MX')})
                 </option>
@@ -1032,7 +1198,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
           <div>
             <label
               htmlFor="filter-category"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-[11px] font-medium text-slate-400"
             >
               Giro / Categoría
             </label>
@@ -1040,10 +1206,10 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               id="filter-category"
               value={filters.category}
               onChange={(e) => onFiltersChange({ category: e.target.value })}
-              className="h-10 w-full rounded-xl border border-slate-700/80 bg-[#080d14] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+              className="h-9.5 w-full rounded-xl border border-slate-800 bg-[#070b11] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
             >
               <option value="">Todas las categorías</option>
-              {facets.categories.slice(0, 40).map((cat) => (
+              {facets.categories.slice(0, 50).map((cat) => (
                 <option key={cat.name} value={cat.name}>
                   {cat.name} ({cat.count.toLocaleString('es-MX')})
                 </option>
@@ -1053,10 +1219,38 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
 
           <div>
             <label
-              htmlFor="filter-status"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              htmlFor="filter-origin"
+              className="mb-1.5 block text-[11px] font-medium text-slate-400"
             >
-              Estado de evidencia
+              Fuente / Base Maestra
+            </label>
+            <select
+              id="filter-origin"
+              value={filters.origin || 'all'}
+              onChange={(e) => {
+                const val = e.target.value as 'all' | RecordOrigin;
+                onFiltersChange({
+                  origin: val,
+                  ...(val === 'commercial' ? { includeCommercial: true } : {}),
+                });
+              }}
+              className="h-9.5 w-full rounded-xl border border-slate-800 bg-[#070b11] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+            >
+              <option value="all">Todas las fuentes consolidadas</option>
+              <option value="both">Base Viva + Drive (Cruzadas)</option>
+              <option value="drive">Base Maestra + Google Drive</option>
+              <option value="github">Base Maestra GitHub</option>
+              <option value="vercel">Base Viva ST</option>
+              <option value="commercial">Base Comercial (+403k)</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="filter-status"
+              className="mb-1.5 block text-[11px] font-medium text-slate-400"
+            >
+              Estado documental
             </label>
             <select
               id="filter-status"
@@ -1066,11 +1260,11 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                   status: e.target.value as SearchFilters['status'],
                 })
               }
-              className="h-10 w-full rounded-xl border border-slate-700/80 bg-[#080d14] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
+              className="h-9.5 w-full rounded-xl border border-slate-800 bg-[#070b11] px-3 text-xs text-slate-200 focus:border-teal-400/70 focus:outline-none"
             >
               <option value="all">Todos los registros</option>
-              <option value="source_listed">En listado aportado / MSB</option>
-              <option value="pending">Remesas por confirmar</option>
+              <option value="source_listed">Remesadora / MSB documentado</option>
+              <option value="pending">En verificación operativa</option>
             </select>
           </div>
         </div>

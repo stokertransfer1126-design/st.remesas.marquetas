@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
   LayoutGrid,
   List,
   RotateCcw,
@@ -22,11 +21,12 @@ import type {
   DirectoryMetadata,
   DirectoryRecord,
   DirectoryStats,
+  MapBoundsFilter,
   MapPoint,
   PriorityStateConfig,
+  ProximityFilter,
   RecordOrigin,
   ResolvedLocation,
-  SearchApiResponse,
   SearchFilters,
 } from './types/directory';
 import {
@@ -58,6 +58,10 @@ const INITIAL_FILTERS: SearchFilters = {
   status: 'all',
   origin: 'all',
   gpsOnly: false,
+  ownersOnly: false,
+  includeCommercial: false,
+  bounds: null,
+  near: null,
   sort: 'priority',
 };
 
@@ -77,10 +81,13 @@ const EMPTY_STATS: DirectoryStats = {
   totalVercel: 0,
   totalDriveExclusive: 0,
   totalGithubExclusive: 0,
-  sourcesIntegrated: 49,
-  rawRowsScanned: 304295,
+  sourcesIntegrated: 55,
+  rawRowsScanned: 812465,
   shardCount: 93,
   generatedAt: '',
+  totalWithOwner: 0,
+  totalCommercialAvailable: 0,
+  totalCommercialLoaded: 0,
 };
 
 const PAGE_SIZE = 16;
@@ -105,6 +112,8 @@ function getInitialFiltersFromUrl(): SearchFilters {
   const rawOrigin = params.get('origin');
   const rawSort = params.get('sort');
   const rawGps = params.get('gps');
+  const rawOwners = params.get('owners');
+  const rawCommercial = params.get('commercial');
 
   return {
     query,
@@ -121,12 +130,23 @@ function getInitialFiltersFromUrl(): SearchFilters {
       rawOrigin === 'vercel' ||
       rawOrigin === 'both' ||
       rawOrigin === 'drive' ||
-      rawOrigin === 'github'
+      rawOrigin === 'github' ||
+      rawOrigin === 'commercial'
         ? rawOrigin
         : 'all',
     gpsOnly: rawGps === '1' || rawGps === 'true',
+    ownersOnly: rawOwners === '1' || rawOwners === 'true',
+    includeCommercial:
+      rawCommercial === '1' ||
+      rawCommercial === 'true' ||
+      rawOrigin === 'commercial',
+    bounds: null,
+    near: null,
     sort:
-      rawSort === 'name' || rawSort === 'city' || rawSort === 'gps'
+      rawSort === 'name' ||
+      rawSort === 'city' ||
+      rawSort === 'gps' ||
+      rawSort === 'owner'
         ? rawSort
         : 'priority',
   };
@@ -156,7 +176,9 @@ export default function App() {
   );
   const [metadata, setMetadata] = useState<DirectoryMetadata>({});
   const [syncedAt, setSyncedAt] = useState('');
-  const [sourceUrl, setSourceUrl] = useState('https://st-remesas.vercel.app');
+  const [sourceUrl, setSourceUrl] = useState(
+    'https://stokertransfer1126-design.github.io/st.remesas.marquetas/'
+  );
 
   const [isLoadingDirectory, setIsLoadingDirectory] = useState(true);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
@@ -195,7 +217,7 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  // Keep browser URL query parameters & document title synced for sharing & SEO
+  // Sync URL query parameters & document title
   useEffect(() => {
     const params = new URLSearchParams();
     if (filters.query.trim()) params.set('q', filters.query.trim());
@@ -207,6 +229,8 @@ export default function App() {
     if (filters.status !== 'all') params.set('status', filters.status);
     if (filters.origin && filters.origin !== 'all') params.set('origin', filters.origin);
     if (filters.gpsOnly) params.set('gps', '1');
+    if (filters.ownersOnly) params.set('owners', '1');
+    if (filters.includeCommercial) params.set('commercial', '1');
     if (filters.sort !== 'priority') params.set('sort', filters.sort);
 
     const searchStr = params.toString();
@@ -217,16 +241,16 @@ export default function App() {
 
     const titleParts: string[] = [];
     if (filters.query.trim()) titleParts.push(filters.query.trim());
+    if (filters.ownersOnly) titleParts.push('Propietarios');
     if (filters.state) titleParts.push(filters.state);
     else if (filters.country) titleParts.push(filters.country);
     if (filters.provider) titleParts.push(filters.provider);
     document.title =
       titleParts.length > 0
-        ? `${titleParts.join(' · ')} — ST Remesas · Directorio y Minimapa`
-        : 'ST Remesas · Directorio Unificado y Minimapa Ultra v6';
+        ? `${titleParts.join(' · ')} — ST Remesas · Base Maestra`
+        : 'ST Remesas · Base Maestra Consolidada y Minimapa Pro';
   }, [filters]);
 
-  // Fetch optional Google Maps config (returns empty in static GitHub Pages mode)
   useEffect(() => {
     if (mapsApiKey) return;
     let cancelled = false;
@@ -235,14 +259,13 @@ export default function App() {
         if (!cancelled && apiKey) setMapsApiKey(apiKey);
       })
       .catch(() => {
-        // Ultra Leaflet engine works without Google Maps key
+        // Ultra cartographic minimap operates without external key
       });
     return () => {
       cancelled = true;
     };
   }, [mapsApiKey]);
 
-  // Fetch unified filtered directory page (Express API locally or Static Ultra v6 engine on GitHub Pages)
   const fetchDirectoryPage = useCallback(
     async (activeFilters: SearchFilters, activePage: number) => {
       setIsLoadingDirectory(true);
@@ -265,7 +288,10 @@ export default function App() {
         }
         setMetadata(data.metadata || {});
         setSyncedAt(data.syncedAt || '');
-        setSourceUrl(data.sourceUrl || 'https://st-remesas.vercel.app');
+        setSourceUrl(
+          data.sourceUrl ||
+            'https://stokertransfer1126-design.github.io/st.remesas.marquetas/'
+        );
 
         setRecordsById((prev) => {
           const next = { ...prev };
@@ -275,7 +301,6 @@ export default function App() {
           return next;
         });
 
-        // Instantly hydrate exact GPS coordinates for all visible page records (0 ms)
         setResolvedById((prev) => {
           let changed = false;
           const next = { ...prev };
@@ -302,7 +327,7 @@ export default function App() {
         setDirectoryError(
           err instanceof Error
             ? err.message
-            : 'No fue posible conectar con el directorio unificado ST Remesas.'
+            : 'No fue posible conectar con la Base Maestra de ST Remesas.'
         );
       } finally {
         setIsLoadingDirectory(false);
@@ -311,10 +336,9 @@ export default function App() {
     []
   );
 
-  // Fetch up to 350 regional GPS pins matching the current filters (0 ms instant map layer)
   const fetchMapPoints = useCallback(async (activeFilters: SearchFilters) => {
     try {
-      const data = await fetchMapPointsClient(activeFilters, 350);
+      const data = await fetchMapPointsClient(activeFilters, 650);
       setMapPoints(data.points || []);
       setTotalGpsMatching(data.totalGpsMatching || 0);
     } catch {
@@ -322,39 +346,42 @@ export default function App() {
     }
   }, []);
 
-  // Refresh results & counts smoothly as static shards stream in on GitHub Pages
+  // Refresh smoothly as static shards or commercial shards stream in
   useEffect(() => {
     let lastRefreshedShards = -1;
+    let lastCommercialFiles = -1;
     return subscribeStaticHydration((status) => {
       setStaticHydration(status);
-      const shouldRefresh =
-        status.complete ||
-        status.shardsLoaded - lastRefreshedShards >= 16;
-      if (shouldRefresh && status.shardsLoaded > 0) {
+      const shardStep =
+        status.complete || status.shardsLoaded - lastRefreshedShards >= 16;
+      const commStep =
+        (status.commercialFilesLoaded || 0) > lastCommercialFiles &&
+        ((status.commercialFilesLoaded || 0) - lastCommercialFiles >= 6 ||
+          !status.commercialStreaming);
+
+      if ((shardStep && status.shardsLoaded > 0) || commStep) {
         lastRefreshedShards = status.shardsLoaded;
+        lastCommercialFiles = status.commercialFilesLoaded || 0;
         void fetchDirectoryPage(filtersRef.current, pageRef.current);
         void fetchMapPoints(filtersRef.current);
       }
     });
   }, [fetchDirectoryPage, fetchMapPoints]);
 
-  // Debounced live search query effect
   useEffect(() => {
     const timer = setTimeout(() => {
       void fetchDirectoryPage(filters, page);
-    }, 120);
+    }, 100);
     return () => clearTimeout(timer);
   }, [filters, page, fetchDirectoryPage]);
 
-  // Refresh regional GPS layer whenever filters change (not on page change)
   useEffect(() => {
     const timer = setTimeout(() => {
       void fetchMapPoints(filters);
-    }, 160);
+    }, 140);
     return () => clearTimeout(timer);
   }, [filters, fetchMapPoints]);
 
-  // Locate a business on the map: instant 0 ms if GPS exists, otherwise geocode (Google or Nominatim)
   const locateRecord = useCallback(
     async (
       record: DirectoryRecord,
@@ -516,14 +543,14 @@ export default function App() {
             () => {
               setIsLocatingUser(false);
               setMapNotice(
-                'Activa «Mi ubicación» para calcular la ruta en tiempo real hasta este negocio.'
+                'Activa «Cerca de mí» para calcular la ruta en tiempo real hasta este comercio.'
               );
             },
             { timeout: 6000 }
           );
         } else {
           setMapNotice(
-            'Activa «Mi ubicación» para trazar la ruta hasta este negocio.'
+            'Activa «Cerca de mí» para trazar la ruta hasta este comercio.'
           );
         }
         return;
@@ -538,6 +565,24 @@ export default function App() {
     setFilters((prev) => ({ ...prev, ...next }));
     setPage(1);
     setExportNotice(null);
+  }, []);
+
+  const handleApplyBounds = useCallback((bounds: MapBoundsFilter | null) => {
+    setFilters((prev) => ({
+      ...prev,
+      bounds,
+      ...(bounds ? { scope: 'all' } : {}),
+    }));
+    setPage(1);
+  }, []);
+
+  const handleApplyNear = useCallback((near: ProximityFilter | null) => {
+    setFilters((prev) => ({
+      ...prev,
+      near,
+      ...(near ? { scope: 'all' } : {}),
+    }));
+    setPage(1);
   }, []);
 
   const handleResetFilters = useCallback(() => {
@@ -633,15 +678,15 @@ export default function App() {
       );
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'st-remesas-unificado-v6.csv';
+      link.download = 'st-remesas-base-maestra-v7.csv';
       document.body.appendChild(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setExportNotice(
         data.truncated
-          ? `Exportados los primeros ${data.records.length.toLocaleString('es-MX')} de ${data.total.toLocaleString('es-MX')} registros.`
-          : `Se exportaron ${data.records.length.toLocaleString('es-MX')} registros.`
+          ? `Exportados ${data.records.length.toLocaleString('es-MX')} de ${data.total.toLocaleString('es-MX')} registros.`
+          : `Exportados ${data.records.length.toLocaleString('es-MX')} registros.`
       );
     } catch {
       setExportNotice('No se pudo generar el archivo CSV.');
@@ -665,21 +710,24 @@ export default function App() {
 
   const showingFrom = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const showingTo = Math.min(total, page * PAGE_SIZE);
+  const totalConsolidatedUniverse =
+    totalAll +
+    Math.max(0, (stats.totalCommercialAvailable || 0) - (stats.totalCommercialLoaded || 0));
 
   const workspaceContent = useMemo(
     () => (
       <div className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
-        {/* Editorial Intro + Clean Inline Dataset Telemetry */}
+        {/* Clean Minimalist Header + Consolidated Telemetry */}
         <section className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
-            <p className="text-xs font-medium text-teal-300/90">
-              Catálogo unificado Ultra v6 · Vercel en vivo + Google Drive + Base
-              Maestra GitHub
-            </p>
-            <h1 className="mt-1.5 text-2xl font-bold tracking-[-0.02em] text-white sm:text-3xl [text-wrap:balance]">
-              Directorio integral de remesas y{' '}
-              <span className="text-teal-300">minimapa cartográfico</span>
+            <h1 className="text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl [text-wrap:balance]">
+              Base Maestra de Remesas y{' '}
+              <span className="text-teal-300">Minimapa Cartográfico</span>
             </h1>
+            <p className="mt-1 text-xs text-slate-400">
+              Consolidación integral EE. UU., Canadá, México y Puerto Rico · búsqueda
+              instantánea de comercios, redes y propietarios verificados.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-800/70 pt-3 text-xs text-slate-400 tabular-nums lg:border-t-0 lg:pt-0">
@@ -688,40 +736,47 @@ export default function App() {
                 {totalAll.toLocaleString('es-MX')}
               </span>
               <span className="text-[11px] text-slate-400">
-                registros totales
+                base curada activa
               </span>
             </div>
-            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
+            <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
+            <div>
+              <span className="owner-luminescent block font-mono text-base">
+                {(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
+                <span className="owner-emojis" aria-hidden="true">
+                  🤑💸💵
+                </span>
+              </span>
+              <span className="text-[11px] text-slate-400">
+                con propietario
+              </span>
+            </div>
+            <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
             <div>
               <span className="block font-mono text-base font-semibold text-emerald-300">
                 {stats.totalWithGps.toLocaleString('es-MX')}
               </span>
               <span className="text-[11px] text-slate-400">
-                con GPS exacto
+                GPS exacto
               </span>
             </div>
-            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
-            <div>
-              <span className="block font-mono text-base font-semibold text-amber-300">
-                {stats.totalEnriched.toLocaleString('es-MX')}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                fichas cruzadas
-              </span>
-            </div>
-            <div className="h-7 w-px bg-slate-800" aria-hidden="true" />
-            <div>
-              <span className="block font-mono text-base font-semibold text-sky-300">
-                {stats.shardCount}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                shards estatales
-              </span>
-            </div>
+            {totalConsolidatedUniverse > totalAll && (
+              <>
+                <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
+                <div>
+                  <span className="block font-mono text-base font-semibold text-cyan-300">
+                    {totalConsolidatedUniverse.toLocaleString('es-MX')}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    universo total
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
-        {/* Command Search & Precision Filter Dock */}
+        {/* Minimalist Command Bar */}
         <UnifiedSearchBar
           filters={filters}
           onFiltersChange={handleFiltersChange}
@@ -731,6 +786,9 @@ export default function App() {
           totalAll={totalAll}
           totalPriority={totalPriority}
           totalWithGps={stats.totalWithGps || totalWithGps}
+          totalWithOwner={stats.totalWithOwner || 0}
+          totalCommercialAvailable={stats.totalCommercialAvailable || 0}
+          commercialStreaming={Boolean(staticHydration?.commercialStreaming)}
           quickMatches={items}
           onSelectRecord={handleSelectRecordFromMapOrDropdown}
           onSelectGooglePlace={handleSelectGooglePlace}
@@ -741,10 +799,10 @@ export default function App() {
 
         {/* Connected Split Workspace */}
         <div
-          className={`mt-6 grid grid-cols-1 gap-6 ${
+          className={`mt-5 grid grid-cols-1 gap-6 ${
             isMapExpanded
               ? ''
-              : 'lg:grid-cols-[minmax(0,1.06fr)_minmax(440px,0.94fr)] lg:items-start'
+              : 'lg:grid-cols-[minmax(0,1.04fr)_minmax(450px,0.96fr)] lg:items-start'
           }`}
         >
           {/* Sticky Interactive Mini-Map Column */}
@@ -761,9 +819,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMapEngine('ultra')}
-                    className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-[#0d131d] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
+                    className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-[#0b111b] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
                   >
-                    Volver a Minimapa Cartográfico (capa 500 GPS)
+                    Volver a Minimapa Cartográfico Pro
                   </button>
                 </div>
                 <ConnectedMiniMap
@@ -813,6 +871,10 @@ export default function App() {
                 activeCountryCode={filters.country || ''}
                 activeStateCode={filters.state}
                 activeScope={filters.scope}
+                activeBounds={filters.bounds || null}
+                onApplyBounds={handleApplyBounds}
+                activeNear={filters.near || null}
+                onApplyNear={handleApplyNear}
                 isExpanded={isMapExpanded}
                 onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
                 routeTarget={routeTarget}
@@ -825,13 +887,12 @@ export default function App() {
             )}
           </div>
 
-          {/* Left Column: Unified ST Remesas Directory Results */}
+          {/* Directory Results Column */}
           <div className={isMapExpanded ? 'order-2' : 'order-2 lg:order-1'}>
-            {/* Results Toolbar + Density Switch */}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <div role="status" aria-live="polite" className="tabular-nums">
                 {isLoadingDirectory ? (
-                  <span>Consultando catálogo unificado…</span>
+                  <span>Consultando Base Maestra…</span>
                 ) : total > 0 ? (
                   <span>
                     <strong className="font-mono font-semibold text-white">
@@ -841,10 +902,10 @@ export default function App() {
                     {totalWithGps > 0 ? (
                       <span className="text-emerald-300/90">
                         {' '}
-                        ({totalWithGps.toLocaleString('es-MX')} con GPS)
+                        ({totalWithGps.toLocaleString('es-MX')} GPS)
                       </span>
                     ) : null}{' '}
-                    · Mostrando {showingFrom.toLocaleString('es-MX')}–
+                    · {showingFrom.toLocaleString('es-MX')}–
                     {showingTo.toLocaleString('es-MX')}
                   </span>
                 ) : (
@@ -860,7 +921,7 @@ export default function App() {
                 <div
                   role="group"
                   aria-label="Densidad de resultados"
-                  className="inline-flex items-center rounded-lg border border-slate-800 bg-[#080d14] p-0.5"
+                  className="inline-flex items-center rounded-lg border border-slate-800 bg-[#070b11] p-0.5"
                 >
                   <button
                     type="button"
@@ -911,7 +972,7 @@ export default function App() {
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className="h-32 animate-pulse rounded-2xl border border-slate-800/80 bg-[#0d131d]"
+                    className="h-32 animate-pulse rounded-2xl border border-slate-800/80 bg-[#0b111b]"
                   />
                 ))}
               </div>
@@ -921,18 +982,25 @@ export default function App() {
                   Sin coincidencias en este filtro
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-400">
-                  Amplía el alcance a todo el catálogo de{' '}
-                  {totalAll.toLocaleString('es-MX')} fichas o limpia los filtros
-                  activos.
+                  Amplía la búsqueda al universo completo o limpia los filtros activos.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {!filters.includeCommercial && (stats.totalCommercialAvailable || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleFiltersChange({ includeCommercial: true })}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-500/20 px-4 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
+                    >
+                      <span>Buscar también en Base Comercial (+403k)</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleResetFilters}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-500/20 px-4 text-xs font-medium text-teal-200 hover:bg-teal-500/30"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Ver todos los registros</span>
+                    <span>Restablecer filtros</span>
                   </button>
                 </div>
               </div>
@@ -963,7 +1031,6 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Pagination Bar */}
                 {totalPages > 1 && (
                   <nav
                     aria-label="Paginación de resultados"
@@ -974,9 +1041,9 @@ export default function App() {
                       disabled={page <= 1}
                       onClick={() => {
                         setPage((p) => Math.max(1, p - 1));
-                        window.scrollTo({ top: 180, behavior: 'smooth' });
+                        window.scrollTo({ top: 160, behavior: 'smooth' });
                       }}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#080d14] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-800 bg-[#070b11] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <ChevronLeft className="h-4 w-4" />
                       <span>Anterior</span>
@@ -995,9 +1062,9 @@ export default function App() {
                       disabled={page >= totalPages}
                       onClick={() => {
                         setPage((p) => Math.min(totalPages, p + 1));
-                        window.scrollTo({ top: 180, behavior: 'smooth' });
+                        window.scrollTo({ top: 160, behavior: 'smooth' });
                       }}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#080d14] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-800 bg-[#070b11] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <span>Siguiente</span>
                       <ChevronRight className="h-4 w-4" />
@@ -1009,7 +1076,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Regional Coverage & Documentary Sources */}
         <SourcesSection
           metadata={metadata}
           sourceUrl={sourceUrl}
@@ -1029,7 +1095,11 @@ export default function App() {
               ?.scrollIntoView({ behavior: 'smooth' });
           }}
           onSelectOrigin={(origin: RecordOrigin) => {
-            handleFiltersChange({ scope: 'all', origin });
+            handleFiltersChange({
+              scope: 'all',
+              origin,
+              ...(origin === 'commercial' ? { includeCommercial: true } : {}),
+            });
             document
               .getElementById('buscador')
               ?.scrollIntoView({ behavior: 'smooth' });
@@ -1043,9 +1113,13 @@ export default function App() {
       totalAll,
       totalPriority,
       totalWithGps,
+      totalConsolidatedUniverse,
       stats,
+      staticHydration,
       filters,
       handleFiltersChange,
+      handleApplyBounds,
+      handleApplyNear,
       handleResetFilters,
       priorityStates,
       facets,
@@ -1092,80 +1166,69 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-[#070b11] text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-[#06090e] text-slate-100">
       {quotaExceeded && (
         <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 shadow-sm">
-          Google Maps Platform quota reached. El minimapa cartográfico Ultra v6
-          sigue operando con normalidad.
+          Cuota externa de Google Maps alcanzada. El Minimapa Cartográfico Pro opera al 100%.
         </div>
       )}
 
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/80 bg-[#070b11]/92 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+      {/* Minimalist Top Header */}
+      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#06090e]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
           <a
             href="#buscador"
             className="flex items-center gap-2.5 text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
             <span
               aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-400/40 bg-teal-500/15 font-mono text-xs font-semibold text-teal-200"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-400/35 bg-teal-500/12 font-mono text-xs font-semibold text-teal-200"
             >
               ST
             </span>
             <span>ST Remesas</span>
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-[#0d131d] px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 tabular-nums">
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-800/90 bg-[#0b111b] px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 tabular-nums">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  staticHydration && !staticHydration.complete
+                  (staticHydration && !staticHydration.complete) ||
+                  staticHydration?.commercialStreaming
                     ? 'animate-pulse bg-amber-400'
                     : 'bg-emerald-400'
                 }`}
               />
               {staticHydration && !staticHydration.complete
-                ? `${totalAll.toLocaleString('es-MX')} · shards ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
+                ? `${totalAll.toLocaleString('es-MX')} · ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
                 : totalAll > 0
-                  ? totalAll.toLocaleString('es-MX')
-                  : 'Ultra v6'}
+                  ? `${totalAll.toLocaleString('es-MX')} activos`
+                  : 'Base Maestra v7'}
             </span>
           </a>
 
           <nav
             aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
+            className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400"
           >
-            <a
-              href="#buscador"
-              className="transition-colors hover:text-white whitespace-nowrap"
-            >
+            <a href="#buscador" className="transition-colors hover:text-white">
               Buscador
             </a>
-            <a
-              href="#minimapa"
-              className="transition-colors hover:text-white whitespace-nowrap"
-            >
-              Minimapa
+            <a href="#minimapa" className="transition-colors hover:text-white">
+              Minimapa Pro
             </a>
-            <a
-              href="#cobertura"
-              className="transition-colors hover:text-white whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => handleFiltersChange({ ownersOnly: !filters.ownersOnly })}
+              className="inline-flex items-center gap-1 transition-colors hover:text-[#c6ff6b]"
             >
+              <span className="owner-luminescent">Propietarios</span>
+              <span className="owner-emojis" aria-hidden="true">
+                💵
+              </span>
+            </button>
+            <a href="#cobertura" className="transition-colors hover:text-white">
               Cobertura
             </a>
-            <a
-              href="#fuentes"
-              className="transition-colors hover:text-white whitespace-nowrap"
-            >
+            <a href="#fuentes" className="transition-colors hover:text-white">
               Fuentes
-            </a>
-            <a
-              href="https://st-remesas.vercel.app"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 transition-colors hover:text-teal-300 whitespace-nowrap"
-            >
-              <span>Sitio original</span>
-              <ExternalLink className="h-3.5 w-3.5" />
             </a>
           </nav>
 
@@ -1174,7 +1237,7 @@ export default function App() {
               type="button"
               onClick={() => void handleExportCsv()}
               disabled={isExporting || total === 0}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-400 px-4 text-xs font-semibold text-slate-950 transition-colors hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-teal-400 px-3.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{isExporting ? 'Exportando…' : 'Exportar CSV'}</span>
@@ -1198,14 +1261,15 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-800/80 py-6 text-xs text-slate-500">
+      <footer className="border-t border-slate-800/75 py-6 text-xs text-slate-500">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <p>
             <strong className="font-semibold text-slate-300">
-              ST Remesas · Ultra v6
+              ST Remesas · Base Maestra Ultra v7
             </strong>{' '}
-            · {totalAll.toLocaleString('es-MX')} registros unificados (Vercel +
-            Google Drive + Base Maestra GitHub).
+            · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
+            consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
+            propietarios documentados).
           </p>
           <a
             href="#buscador"
