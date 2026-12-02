@@ -304,26 +304,36 @@ export const SourcesSection: React.FC<SourcesSectionProps> = ({
         </div>
 
         <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-3">
-          {[
-            {
-              code: 'NM',
-              title: 'Nuevo México · NM RLD (FID)',
-              detail: '5,094 delegados autorizados (PDF oficial 84 págs.)',
-              csvUrl: './data/gov-extractions/nuevo_mexico_fid_delegados_oficial.csv',
-            },
-            {
-              code: 'FL',
-              title: 'Florida · Office of Financial Regulation',
-              detail: '12,607 licencias FT2/FT3 y agencias aprobadas (49,074 filas OFR)',
-              csvUrl: './data/gov-extractions/florida_ofr_remesas_aprobados_oficial.csv',
-            },
-            {
-              code: 'AR',
-              title: 'Arkansas · Securities Department',
-              detail: '8,039 MSBs y delegados autorizados (XLS oficial sin EIN)',
-              csvUrl: './data/gov-extractions/arkansas_asd_delegados_oficial.csv',
-            },
-          ].map((item) => (
+          {(() => {
+            const isLocalOrGhPages =
+              typeof window !== 'undefined' &&
+              (window.location.hostname === 'localhost' ||
+                window.location.hostname === '127.0.0.1' ||
+                window.location.hostname.endsWith('github.io'));
+            const csvBase = isLocalOrGhPages
+              ? './data/gov-extractions'
+              : 'https://stokertransfer1126-design.github.io/st.remesas.marquetas/data/gov-extractions';
+            return [
+              {
+                code: 'NM',
+                title: 'Nuevo México · NM RLD (FID)',
+                detail: '5,094 delegados autorizados (PDF oficial 84 págs.)',
+                csvUrl: `${csvBase}/nuevo_mexico_fid_delegados_oficial.csv`,
+              },
+              {
+                code: 'FL',
+                title: 'Florida · Office of Financial Regulation',
+                detail: '12,607 licencias FT2/FT3 y agencias aprobadas (49,074 filas OFR)',
+                csvUrl: `${csvBase}/florida_ofr_remesas_aprobados_oficial.csv`,
+              },
+              {
+                code: 'AR',
+                title: 'Arkansas · Securities Department',
+                detail: '8,039 MSBs y delegados autorizados (XLS oficial sin EIN)',
+                csvUrl: `${csvBase}/arkansas_asd_delegados_oficial.csv`,
+              },
+            ];
+          })().map((item) => (
             <div
               key={item.code}
               className="flex flex-col justify-between rounded-xl border border-slate-800/90 bg-[#070b11]/80 p-3.5"

@@ -30,6 +30,30 @@ type BackendMode = 'unknown' | 'api' | 'static';
 let backendMode: BackendMode = 'unknown';
 let modeDetectPromise: Promise<BackendMode> | null = null;
 
+export const PUBLIC_DATA_CDN_BASE =
+  'https://stokertransfer1126-design.github.io/st.remesas.marquetas/data';
+let resolvedDataBaseUrl: string | null = null;
+
+async function fetchDatasetJson<T>(relativePath: string): Promise<T | null> {
+  const candidates = resolvedDataBaseUrl
+    ? [resolvedDataBaseUrl]
+    : ['./data', PUBLIC_DATA_CDN_BASE];
+
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}/${relativePath}`);
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && !ct.includes('text/html')) {
+        resolvedDataBaseUrl = base;
+        return (await res.json()) as T;
+      }
+    } catch {
+      // try fallback CDN
+    }
+  }
+  return null;
+}
+
 interface CoreRecordsPayload {
   version?: number;
   generated_at?: string;
@@ -430,9 +454,10 @@ async function loadShardBucket(
 
   const task = (async () => {
     try {
-      const res = await fetch(`./data/drive-shards/${encodeURIComponent(bucket)}.json`);
-      if (!res.ok) return;
-      const shard = (await res.json()) as DriveShardPayload;
+      const shard = await fetchDatasetJson<DriveShardPayload>(
+        `drive-shards/${encodeURIComponent(bucket)}.json`
+      );
+      if (!shard) return;
       if (Array.isArray(shard.rows)) {
         for (const row of shard.rows) {
           const rec = rowToDirectoryRecord(row, 2);
@@ -468,9 +493,10 @@ async function loadCommercialShardFile(
 
   const task = (async () => {
     try {
-      const res = await fetch(`./data/commercial/${encodeURIComponent(fileName)}`);
-      if (!res.ok) return;
-      const shard = (await res.json()) as DriveShardPayload;
+      const shard = await fetchDatasetJson<DriveShardPayload>(
+        `commercial/${encodeURIComponent(fileName)}`
+      );
+      if (!shard) return;
       if (Array.isArray(shard.rows)) {
         for (const row of shard.rows) {
           const rec = rowToDirectoryRecord(row, 3, 'commercial');
@@ -571,20 +597,12 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
   if (!forceRefresh && staticInitPromise) return staticInitPromise;
 
   staticInitPromise = (async () => {
-    const [coreData, driveRecordsData, driveManifest, commercialManifest] =
+    const coreData = await fetchDatasetJson<CoreRecordsPayload>('core-records.json');
+    const [driveRecordsData, driveManifest, commercialManifest] =
       await Promise.all([
-        fetch('./data/core-records.json')
-          .then((r) => (r.ok ? (r.json() as Promise<CoreRecordsPayload>) : null))
-          .catch(() => null),
-        fetch('./data/drive-records.json')
-          .then((r) => (r.ok ? (r.json() as Promise<DriveRecordsPayload>) : null))
-          .catch(() => null),
-        fetch('./data/drive-shards/manifest.json')
-          .then((r) => (r.ok ? (r.json() as Promise<DriveManifestPayload>) : null))
-          .catch(() => null),
-        fetch('./data/commercial/manifest.json')
-          .then((r) => (r.ok ? (r.json() as Promise<CommercialManifestPayload>) : null))
-          .catch(() => null),
+        fetchDatasetJson<DriveRecordsPayload>('drive-records.json'),
+        fetchDatasetJson<DriveManifestPayload>('drive-shards/manifest.json'),
+        fetchDatasetJson<CommercialManifestPayload>('commercial/manifest.json'),
       ]);
 
     const recordsById = new Map<string, DirectoryRecord>();
