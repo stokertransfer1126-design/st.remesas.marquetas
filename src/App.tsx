@@ -720,13 +720,18 @@ export default function App() {
         {/* Clean Minimalist Header + Consolidated Telemetry */}
         <section className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
-            <h1 className="text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl [text-wrap:balance]">
-              Base Maestra de Remesas y{' '}
-              <span className="text-teal-300">Minimapa Cartográfico</span>
-            </h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl [text-wrap:balance]">
+                Base Maestra de Remesas y{' '}
+                <span className="text-teal-300">Minimapa Cartográfico</span>
+              </h1>
+              <span className="slogan-pill-lumen">
+                <span className="slogan-lumen-lime">ya pegatis wey 🤑💸🔥</span>
+              </span>
+            </div>
             <p className="mt-1 text-xs text-slate-400">
               Consolidación integral EE. UU., Canadá, México y Puerto Rico · búsqueda
-              instantánea de comercios, redes y propietarios verificados.
+              instantánea de comercios, conectores y propietarios verificados.
             </p>
           </div>
 
@@ -1269,14 +1274,20 @@ export default function App() {
 
       <footer className="border-t border-slate-800/75 py-6 text-xs text-slate-500">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <p>
-            <strong className="font-semibold text-slate-300">
-              ST Remesas · Base Maestra Ultra v7
-            </strong>{' '}
-            · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
-            consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
-            propietarios documentados).
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p>
+              <strong className="font-semibold text-slate-300">
+                ST Remesas · Base Maestra Ultra v7
+              </strong>{' '}
+              · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
+              consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
+              propietarios documentados).
+            </p>
+            <span className="slogan-lumen-lime">ya pegatis wey 💵🤑✨</span>
+            <span className="slogan-lumen-cyan">
+              pónganse a pikarle cara de vergas 🔥💸⚡
+            </span>
+          </div>
           <a
             href="#buscador"
             className="text-slate-400 transition-colors hover:text-white"

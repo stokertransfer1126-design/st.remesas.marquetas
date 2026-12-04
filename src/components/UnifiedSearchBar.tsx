@@ -3,9 +3,11 @@ import {
   Building2,
   Check,
   Clock,
+  Copy,
   Crosshair,
   Database,
   MapPin,
+  Plug,
   Radar,
   RotateCcw,
   Search,
@@ -196,10 +198,13 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   isLocatingUser,
   mapsAvailable,
 }) => {
+  const [draftQuery, setDraftQuery] = useState(filters.query);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
   const [hasPlaceItems, setHasPlaceItems] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [showConnectors, setShowConnectors] = useState(false);
+  const [copiedMcp, setCopiedMcp] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [citySuggestions, setCitySuggestions] = useState<TopCityEntry[]>([]);
   const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() => {
@@ -213,6 +218,20 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   });
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Keep draftQuery synced when external filter resets/changes occur
+  useEffect(() => {
+    setDraftQuery(filters.query);
+  }, [filters.query]);
+
+  // Fast 110ms debounce so typing stays 60fps smooth across 519k records
+  useEffect(() => {
+    if (draftQuery === filters.query) return;
+    const timer = window.setTimeout(() => {
+      onFiltersChange({ query: draftQuery });
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [draftQuery, filters.query, onFiltersChange]);
 
   // Global keyboard shortcut: Cmd/Ctrl + K or "/" focuses search
   useEffect(() => {
@@ -241,7 +260,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
 
   // Live city suggestions from 3,500+ indexed localities
   useEffect(() => {
-    const q = filters.query.trim();
+    const q = draftQuery.trim();
     if (!dropdownOpen || q.length < 2) {
       setCitySuggestions([]);
       return;
@@ -260,7 +279,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [filters.query, filters.country, dropdownOpen]);
+  }, [draftQuery, filters.country, dropdownOpen]);
 
   const handleShareLink = useCallback(async () => {
     const shareUrl = window.location.href;
@@ -556,10 +575,10 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               role="searchbox"
               inputMode="search"
               autoComplete="off"
-              value={filters.query}
+              value={draftQuery}
               onFocus={() => setDropdownOpen(true)}
               onChange={(e) => {
-                onFiltersChange({ query: e.target.value });
+                setDraftQuery(e.target.value);
                 setDropdownOpen(true);
               }}
               onKeyDown={(e) => {
@@ -591,20 +610,22 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                     else handleSelectRecordWithHistory(chosen.item);
                     return;
                   }
+                  onFiltersChange({ query: draftQuery });
                   handleCommitTypedQuery();
                   setDropdownOpen(false);
                 }
               }}
-              placeholder="Buscar comercio, propietario, ciudad, CP, teléfono o remesadora…"
-              className="h-13 w-full bg-transparent pl-3 pr-16 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              placeholder="Busca negocio, propietario, ciudad, teléfono, CP o remesadora…"
+              className="h-12 w-full bg-transparent pl-3 pr-16 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
 
-            <div className="absolute right-3 flex items-center gap-1.5">
-              {filters.query ? (
+            <div className="absolute right-2.5 flex items-center gap-1.5">
+              {draftQuery ? (
                 <button
                   type="button"
                   aria-label="Limpiar texto"
                   onClick={() => {
+                    setDraftQuery('');
                     onFiltersChange({ query: '' });
                     setHasPlaceItems(false);
                     inputRef.current?.focus();
@@ -621,31 +642,66 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
             </div>
           </div>
 
-          {/* Integrated Minimalist Action Segment */}
-          <div className="flex items-center justify-end gap-1 border-t border-slate-800/70 px-2 py-1.5 sm:border-l sm:border-t-0 sm:py-0">
+          {/* Integrated Fast Action Segment */}
+          <div className="flex flex-wrap items-center justify-end gap-1 border-t border-slate-800/70 px-2 py-1.5 sm:border-l sm:border-t-0 sm:py-0">
+            <button
+              type="button"
+              onClick={() => {
+                onFiltersChange({ query: draftQuery });
+                handleCommitTypedQuery();
+                setDropdownOpen(false);
+              }}
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-teal-400 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-teal-300 whitespace-nowrap"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Buscar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowConnectors((prev) => !prev);
+                setShowAdvancedFilters(false);
+              }}
+              aria-expanded={showConnectors}
+              className={`inline-flex h-8.5 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                showConnectors || Boolean(filters.provider)
+                  ? 'border-[#e4ff47]/70 bg-[#173a20]/80 text-[#e9ff54] shadow-[0_0_16px_-3px_rgba(220,255,64,0.65)]'
+                  : 'border-slate-800/90 bg-[#0b111b] text-slate-200 hover:border-[#e4ff47]/50 hover:text-[#e9ff54]'
+              }`}
+            >
+              <Plug className="h-3.5 w-3.5" />
+              <span>Conectores</span>
+            </button>
+
             <button
               type="button"
               onClick={onRequestMyLocation}
               disabled={isLocatingUser}
               title="Buscar cerca de mi ubicación GPS"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800/75 hover:text-white disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex h-8.5 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800/75 hover:text-white disabled:opacity-50 whitespace-nowrap"
             >
               <Crosshair className="h-3.5 w-3.5 text-teal-400" />
-              <span>{isLocatingUser ? 'Ubicando…' : 'Cerca de mí'}</span>
+              <span className="hidden md:inline">
+                {isLocatingUser ? 'Ubicando…' : 'Cerca'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShowAdvancedFilters((prev) => !prev)}
+              onClick={() => {
+                setShowAdvancedFilters((prev) => !prev);
+                setShowConnectors(false);
+              }}
               aria-expanded={showAdvancedFilters}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex h-8.5 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 showAdvancedFilters || activeSecondaryCount > 0
                   ? 'bg-teal-500/15 text-teal-200'
                   : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Filtros</span>
+              <span>Más</span>
               {activeSecondaryCount > 0 && (
                 <span className="rounded-full bg-teal-400/20 px-1.5 py-0.2 font-mono text-[10px] text-teal-200 tabular-nums">
                   {activeSecondaryCount}
@@ -657,7 +713,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               type="button"
               onClick={() => void handleShareLink()}
               title="Copiar enlace directo a esta vista"
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex h-8.5 items-center gap-1 rounded-xl px-2 text-xs font-medium transition-colors whitespace-nowrap ${
                 linkCopied
                   ? 'bg-emerald-500/15 text-emerald-200'
                   : 'text-slate-400 hover:bg-slate-800/75 hover:text-slate-100'
@@ -668,9 +724,6 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               ) : (
                 <Share2 className="h-3.5 w-3.5" />
               )}
-              <span className="hidden lg:inline">
-                {linkCopied ? 'Copiado' : 'Compartir'}
-              </span>
             </button>
 
             {hasActiveFilters && (
@@ -678,7 +731,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                 type="button"
                 onClick={onResetFilters}
                 title="Restablecer todos los filtros"
-                className="inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800/75 hover:text-rose-200 whitespace-nowrap"
+                className="inline-flex h-8.5 items-center gap-1 rounded-xl px-2 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/15 hover:text-rose-200 whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Limpiar</span>
@@ -893,20 +946,51 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
         )}
       </div>
 
-      {/* Row 2: Minimalist Single-Line Precision Bar */}
+      {/* Row 2: Practical Always-Visible Filter Bar (Estado + Conector/Red + Propietarios + GPS) */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        {/* Clean Country / Scope Tabs */}
-        <div
-          role="group"
-          aria-label="Región geográfica"
-          className="flex flex-wrap items-center gap-1"
-        >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Direct State Select (Always Visible) */}
+          <select
+            aria-label="Filtrar por estado"
+            value={filters.state}
+            onChange={(e) => {
+              const code = e.target.value;
+              onFiltersChange({
+                state: code,
+                scope: code ? 'all' : filters.scope,
+              });
+            }}
+            className="h-8 max-w-[175px] rounded-lg border border-slate-800/90 bg-[#090e16] px-2.5 text-xs font-medium text-slate-200 focus:border-teal-400/70 focus:outline-none"
+          >
+            <option value="">Estado: Todos ({facets.states.length})</option>
+            {facets.states.map((st) => (
+              <option key={st.code} value={st.code}>
+                {st.code} · {st.name} ({st.count.toLocaleString('es-MX')})
+              </option>
+            ))}
+          </select>
+
+          {/* Direct Remittance Network / Connector Select (Always Visible) */}
+          <select
+            aria-label="Filtrar por red o conector de remesas"
+            value={filters.provider}
+            onChange={(e) => onFiltersChange({ provider: e.target.value })}
+            className="h-8 max-w-[195px] rounded-lg border border-slate-800/90 bg-[#090e16] px-2.5 text-xs font-medium text-slate-200 focus:border-teal-400/70 focus:outline-none"
+          >
+            <option value="">Conector / Red: Todas</option>
+            {facets.providers.slice(0, 40).map((prov) => (
+              <option key={prov.name} value={prov.name}>
+                {prov.name} ({prov.count.toLocaleString('es-MX')})
+              </option>
+            ))}
+          </select>
+
+          {/* 1-Click Country / Fast Region Pills */}
           {(
             [
               {
                 key: 'all',
                 label: 'Todo',
-                count: totalAll,
                 active: filters.scope === 'all' && !filters.country && !filters.state,
                 onClick: () =>
                   onFiltersChange({ scope: 'all', country: '', state: '' }),
@@ -914,15 +998,34 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               {
                 key: 'US',
                 label: 'EE. UU.',
-                count: countryCountMap.US || 0,
                 active: filters.country === 'US' && !filters.state,
                 onClick: () =>
                   onFiltersChange({ scope: 'all', country: 'US', state: '' }),
               },
               {
+                key: 'FL',
+                label: 'FL',
+                active: filters.state === 'FL',
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'US', state: 'FL' }),
+              },
+              {
+                key: 'NM',
+                label: 'NM',
+                active: filters.state === 'NM',
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'US', state: 'NM' }),
+              },
+              {
+                key: 'AR',
+                label: 'AR',
+                active: filters.state === 'AR',
+                onClick: () =>
+                  onFiltersChange({ scope: 'all', country: 'US', state: 'AR' }),
+              },
+              {
                 key: 'CA',
                 label: 'Canadá',
-                count: countryCountMap.CA || 0,
                 active: filters.country === 'CA' && !filters.state,
                 onClick: () =>
                   onFiltersChange({ scope: 'all', country: 'CA', state: '' }),
@@ -930,77 +1033,47 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
               {
                 key: 'MX',
                 label: 'México',
-                count: countryCountMap.MX || 0,
                 active: filters.country === 'MX' && !filters.state,
                 onClick: () =>
                   onFiltersChange({ scope: 'all', country: 'MX', state: '' }),
               },
-              {
-                key: 'PR',
-                label: 'Puerto Rico',
-                count: countryCountMap.PR || 0,
-                active: filters.country === 'PR' && !filters.state,
-                onClick: () =>
-                  onFiltersChange({ scope: 'all', country: 'PR', state: '' }),
-              },
-              {
-                key: 'priority',
-                label: 'Prioritarios',
-                count: totalPriority,
-                active:
-                  filters.scope === 'priority' && !filters.state && !filters.country,
-                onClick: () =>
-                  onFiltersChange({ scope: 'priority', country: '', state: '' }),
-              },
             ] as const
-          ).map((tab) => {
-            if (tab.key !== 'all' && tab.key !== 'priority' && tab.count === 0) {
-              return null;
-            }
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={tab.onClick}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  tab.active
-                    ? 'bg-slate-800/95 text-white shadow-xs'
-                    : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.count > 0 && (
-                  <span className="font-mono text-[10px] text-slate-500 tabular-nums">
-                    {tab.count.toLocaleString('es-MX')}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={tab.onClick}
+              className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                tab.active
+                  ? 'bg-teal-500/20 text-teal-200 border border-teal-400/50'
+                  : 'text-slate-400 hover:bg-slate-900/70 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {/* High-Signal Precision Toggles + Sort */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Luminescent Owners Filter */}
+          {/* Ultra-Luminescent Owners Filter */}
           <button
             type="button"
             onClick={() => onFiltersChange({ ownersOnly: !filters.ownersOnly })}
             aria-pressed={Boolean(filters.ownersOnly)}
             title="Mostrar únicamente registros con nombre de propietario o titular documentado"
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all whitespace-nowrap ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
               filters.ownersOnly
-                ? 'border-[#b8ff57]/60 bg-[#173623]/75 text-[#d7ff94] shadow-[0_0_16px_-4px_rgba(184,255,87,0.45)]'
-                : 'border-slate-800/90 bg-[#090e16] text-slate-300 hover:border-[#b8ff57]/40 hover:text-[#d7ff94]'
+                ? 'border-[#e4ff47] bg-[#194722]/90 text-[#e9ff54] shadow-[0_0_22px_-2px_rgba(220,255,64,0.85)]'
+                : 'border-[#c6ff47]/45 bg-[#0e1f14]/90 text-[#e4ff47] hover:border-[#e4ff47] hover:shadow-[0_0_16px_-3px_rgba(204,255,0,0.65)]'
             }`}
           >
             <span className="owner-emojis" aria-hidden="true">
               🤑💸💵
             </span>
-            <span className={filters.ownersOnly ? 'owner-luminescent' : ''}>
-              Propietarios
-            </span>
+            <span className="owner-luminescent">Propietarios</span>
             {totalWithOwner > 0 && (
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
+              <span className="font-mono text-[10px] text-[#eeff80] tabular-nums">
                 {totalWithOwner.toLocaleString('es-MX')}
               </span>
             )}
@@ -1013,7 +1086,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
             aria-pressed={Boolean(filters.gpsOnly)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
               filters.gpsOnly
-                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 shadow-[0_0_14px_-4px_rgba(52,211,153,0.6)]'
                 : 'border-slate-800/90 bg-[#090e16] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200'
             }`}
           >
@@ -1024,7 +1097,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
             </span>
           </button>
 
-          {/* Consolidated Commercial Universe Toggle (+403k -> 518k) */}
+          {/* Consolidated Commercial Universe Toggle (+403k -> 519k) */}
           {totalCommercialAvailable > 0 && (
             <button
               type="button"
@@ -1032,20 +1105,20 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                 onFiltersChange({ includeCommercial: !filters.includeCommercial })
               }
               aria-pressed={Boolean(filters.includeCommercial)}
-              title="Incluir las 403,358 fichas adicionales del catálogo comercial consolidado"
+              title="Incluir las 403,357 fichas adicionales del catálogo comercial consolidado"
               className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 filters.includeCommercial
-                  ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
                   : 'border-slate-800/90 bg-[#090e16] text-slate-400 hover:border-cyan-500/40 hover:text-cyan-200'
               }`}
             >
               <Database className="h-3.5 w-3.5 text-cyan-400" />
               <span>
                 {commercialStreaming
-                  ? 'Cargando 518k…'
+                  ? 'Cargando 519k…'
                   : filters.includeCommercial
-                    ? ` Universo ${totalUniverseCount.toLocaleString('es-MX')}`
-                    : '+ Base 518k'}
+                    ? `Universo ${totalUniverseCount.toLocaleString('es-MX')}`
+                    : '+ Base 519k'}
               </span>
             </button>
           )}
@@ -1063,13 +1136,153 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
             className="h-8 rounded-lg border border-slate-800/90 bg-[#090e16] px-2.5 text-xs text-slate-300 focus:border-teal-400/60 focus:outline-none"
           >
             <option value="priority">Orden: Relevancia</option>
-            <option value="owner">Orden: Propietario primero</option>
+            <option value="owner">Orden: Propietario 🤑</option>
             <option value="gps">Orden: GPS exacto</option>
             <option value="city">Orden: Ciudad (A–Z)</option>
             <option value="name">Orden: Nombre (A–Z)</option>
           </select>
         </div>
       </div>
+
+      {/* Micro Luminescent Slogan Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <span className="slogan-pill-lumen">
+          <span className="slogan-lumen-lime">
+            pónganse a pikarle cara de vergas ⚡💸🚀
+          </span>
+        </span>
+        <span className="slogan-pill-cyan">
+          <span className="slogan-lumen-cyan">ya pegatis wey 🤑💵🔥</span>
+        </span>
+      </div>
+
+      {/* Dedicated Conectores Panel (Always Accessible from Command Bar) */}
+      {showConnectors && (
+        <div className="surface-panel rounded-2xl p-4 space-y-3.5 border border-[#e4ff47]/30">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#e4ff47]">
+                Conectores de Remesas, Padrones Oficiales e Integraciones
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Activa cualquier red transmisora, padrón gubernamental o copia el conector MCP de Floot en 1 clic.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowConnectors(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              aria-label="Cerrar conectores"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            {/* Column 1: Remittance Connectors */}
+            <div className="rounded-xl border border-slate-800/90 bg-[#070b11]/85 p-3">
+              <div className="mb-2 text-[11px] font-semibold text-teal-300">
+                Conectores de Remesas (1 clic)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Ria',
+                  'Western Union',
+                  'MoneyGram',
+                  'Intermex',
+                  'Barri',
+                  'Viamericas',
+                  'Maxi',
+                  'DolEx',
+                  'Sigue',
+                  'CheckFreePay',
+                ].map((net) => {
+                  const active = filters.provider === net;
+                  return (
+                    <button
+                      key={net}
+                      type="button"
+                      onClick={() =>
+                        onFiltersChange({ provider: active ? '' : net })
+                      }
+                      className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-all ${
+                        active
+                          ? 'border-[#e4ff47] bg-[#184020] text-[#e9ff54] shadow-[0_0_12px_-2px_rgba(220,255,64,0.65)]'
+                          : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-teal-400/50 hover:text-white'
+                      }`}
+                    >
+                      {net}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Column 2: Official State & Base Connectors */}
+            <div className="rounded-xl border border-slate-800/90 bg-[#070b11]/85 p-3">
+              <div className="mb-2 text-[11px] font-semibold text-cyan-300">
+                Conectores de Padrones y Bases
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'Padrón NM (FID)', patch: { country: 'US', state: 'NM', scope: 'all' as const } },
+                  { label: 'Padrón FL (OFR)', patch: { country: 'US', state: 'FL', scope: 'all' as const } },
+                  { label: 'Padrón AR (ASD)', patch: { country: 'US', state: 'AR', scope: 'all' as const } },
+                  { label: 'Base Drive + Maestra', patch: { origin: 'drive' as RecordOrigin } },
+                  { label: 'Cruzadas (Base Viva)', patch: { origin: 'both' as RecordOrigin } },
+                  { label: 'Base Comercial +403k', patch: { origin: 'commercial' as RecordOrigin, includeCommercial: true } },
+                ].map((src) => (
+                  <button
+                    key={src.label}
+                    type="button"
+                    onClick={() => {
+                      onFiltersChange(src.patch);
+                      setShowConnectors(false);
+                    }}
+                    className="rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-cyan-400/60 hover:text-cyan-200"
+                  >
+                    {src.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Column 3: External MCP / Floot Connector */}
+            <div className="rounded-xl border border-slate-800/90 bg-[#070b11]/85 p-3 flex flex-col justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-semibold text-[#e4ff47]">
+                  Conector Floot MCP (Streamable HTTP)
+                </div>
+                <p className="mt-1 font-mono text-[11px] text-cyan-300 break-all">
+                  https://mcp.floot.com/mcp
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText('https://mcp.floot.com/mcp').catch(() => {});
+                    setCopiedMcp(true);
+                    window.setTimeout(() => setCopiedMcp(false), 2000);
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#e4ff47]/60 bg-[#184020]/80 px-2.5 text-[11px] font-semibold text-[#e9ff54] hover:bg-[#1e5229]"
+                >
+                  {copiedMcp ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedMcp ? 'URL Copiada' : 'Copiar MCP'}</span>
+                </button>
+                <a
+                  href="https://floot.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 items-center rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-[11px] font-medium text-slate-200 hover:border-teal-400/60 hover:text-white"
+                >
+                  Abrir Floot ↗
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Active Secondary Filter Chips (only shown when active, keeping default UI ultra-clean) */}
       {(filters.state ||
