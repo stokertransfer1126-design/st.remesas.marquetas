@@ -180,10 +180,22 @@ async function detectBackendMode(): Promise<BackendMode> {
   if (backendMode !== 'unknown') return backendMode;
   if (modeDetectPromise) return modeDetectPromise;
 
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (
+      host.endsWith('.github.io') ||
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.floot.app')
+    ) {
+      backendMode = 'static';
+      return 'static';
+    }
+  }
+
   modeDetectPromise = (async () => {
     try {
       const res = await fetch('/api/maps/config', {
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(900),
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) {
@@ -191,7 +203,7 @@ async function detectBackendMode(): Promise<BackendMode> {
         return 'api';
       }
     } catch {
-      // Static mode (GitHub Pages / static bundle)
+      // Static mode (GitHub Pages / Vercel / static bundle)
     }
     backendMode = 'static';
     return 'static';
@@ -446,7 +458,8 @@ function computeFacetsAndStats(
 async function loadShardBucket(
   store: StaticStore,
   bucket: string,
-  meta: { rawRows: number; sources: number; genAt: string }
+  meta: { rawRows: number; sources: number; genAt: string },
+  recomputeAfter = false
 ): Promise<void> {
   if (store.loadedBuckets.has(bucket)) return;
   const existing = store.inFlightBuckets.get(bucket);
@@ -470,7 +483,9 @@ async function loadShardBucket(
       if (store.loadedBuckets.size >= store.manifestBuckets.length) {
         store.allShardsComplete = true;
       }
-      computeFacetsAndStats(store, meta.rawRows, meta.sources, meta.genAt);
+      if (recomputeAfter) {
+        computeFacetsAndStats(store, meta.rawRows, meta.sources, meta.genAt);
+      }
     } catch {
       store.loadedBuckets.add(bucket);
     } finally {
@@ -597,9 +612,9 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
   if (!forceRefresh && staticInitPromise) return staticInitPromise;
 
   staticInitPromise = (async () => {
-    const coreData = await fetchDatasetJson<CoreRecordsPayload>('core-records.json');
-    const [driveRecordsData, driveManifest, commercialManifest] =
+    const [coreData, driveRecordsData, driveManifest, commercialManifest] =
       await Promise.all([
+        fetchDatasetJson<CoreRecordsPayload>('core-records.json'),
         fetchDatasetJson<DriveRecordsPayload>('drive-records.json'),
         fetchDatasetJson<DriveManifestPayload>('drive-shards/manifest.json'),
         fetchDatasetJson<CommercialManifestPayload>('commercial/manifest.json'),
@@ -713,6 +728,9 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
     if (!store.backgroundStarted && manifestBuckets.length > 0) {
       store.backgroundStarted = true;
       void (async () => {
+        // Let Google Maps tiles and initial UI paint smoothly before streaming secondary shards
+        await new Promise((resolve) => window.setTimeout(resolve, 1800));
+
         const priorityBuckets = [
           'US-NC',
           'US-CA',
@@ -731,16 +749,22 @@ async function initStaticStore(forceRefresh = false): Promise<StaticStore> {
           ...manifestBuckets.filter((b) => !priorityBuckets.includes(b)),
         ];
 
-        const batchSize = 10;
+        const batchSize = 3;
+        let shardsSinceRecompute = 0;
         for (let i = 0; i < ordered.length; i += batchSize) {
           const slice = ordered.slice(i, i + batchSize);
           await Promise.all(
             slice.map((bucket) =>
-              loadShardBucket(store, bucket, { rawRows, sources, genAt })
+              loadShardBucket(store, bucket, { rawRows, sources, genAt }, false)
             )
           );
-          emitProgress();
-          await new Promise((resolve) => window.setTimeout(resolve, 14));
+          shardsSinceRecompute += slice.length;
+          if (shardsSinceRecompute >= 24) {
+            shardsSinceRecompute = 0;
+            computeFacetsAndStats(store, rawRows, sources, genAt);
+            emitProgress();
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 140));
         }
         store.allShardsComplete = true;
         computeFacetsAndStats(store, rawRows, sources, genAt);
@@ -782,8 +806,9 @@ async function ensureRelevantShardsLoaded(
 
     if (targetBuckets.length > 0 && targetBuckets.length <= 16) {
       await Promise.all(
-        targetBuckets.map((b) => loadShardBucket(store, b, meta))
+        targetBuckets.map((b) => loadShardBucket(store, b, meta, false))
       );
+      computeFacetsAndStats(store, meta.rawRows, meta.sources, meta.genAt);
       emitProgress();
     }
   }

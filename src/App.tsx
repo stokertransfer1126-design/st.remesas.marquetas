@@ -351,6 +351,10 @@ export default function App() {
     }
   }, []);
 
+  const usingGoogleMaps = mapEngine === 'google' && Boolean(mapsApiKey);
+  const usingGoogleMapsRef = useRef(usingGoogleMaps);
+  usingGoogleMapsRef.current = usingGoogleMaps;
+
   // Refresh smoothly as static shards or commercial shards stream in
   useEffect(() => {
     let lastRefreshedShards = -1;
@@ -358,17 +362,19 @@ export default function App() {
     return subscribeStaticHydration((status) => {
       setStaticHydration(status);
       const shardStep =
-        status.complete || status.shardsLoaded - lastRefreshedShards >= 16;
+        status.complete || status.shardsLoaded - lastRefreshedShards >= 32;
       const commStep =
         (status.commercialFilesLoaded || 0) > lastCommercialFiles &&
-        ((status.commercialFilesLoaded || 0) - lastCommercialFiles >= 6 ||
+        ((status.commercialFilesLoaded || 0) - lastCommercialFiles >= 8 ||
           !status.commercialStreaming);
 
       if ((shardStep && status.shardsLoaded > 0) || commStep) {
         lastRefreshedShards = status.shardsLoaded;
         lastCommercialFiles = status.commercialFilesLoaded || 0;
         void fetchDirectoryPage(filtersRef.current, pageRef.current);
-        void fetchMapPoints(filtersRef.current);
+        if (!usingGoogleMapsRef.current) {
+          void fetchMapPoints(filtersRef.current);
+        }
       }
     });
   }, [fetchDirectoryPage, fetchMapPoints]);
@@ -381,11 +387,12 @@ export default function App() {
   }, [filters, page, fetchDirectoryPage]);
 
   useEffect(() => {
+    if (usingGoogleMaps) return;
     const timer = setTimeout(() => {
       void fetchMapPoints(filters);
     }, 140);
     return () => clearTimeout(timer);
-  }, [filters, fetchMapPoints]);
+  }, [filters, fetchMapPoints, usingGoogleMaps]);
 
   const locateRecord = useCallback(
     async (

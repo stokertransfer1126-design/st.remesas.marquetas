@@ -51,47 +51,49 @@ interface MarkerEntryProps {
   onHover: (id: string | null) => void;
 }
 
-const DirectoryMarkerItem: React.FC<MarkerEntryProps> = ({
-  record,
-  location,
-  isSelected,
-  isHovered,
-  zIndex,
-  onSelect,
-  onHover,
-}) => {
-  const [markerRef, marker] = useAdvancedMarkerRef();
+const DirectoryMarkerItem: React.FC<MarkerEntryProps> = React.memo(
+  ({
+    record,
+    location,
+    isSelected,
+    isHovered,
+    zIndex,
+    onSelect,
+    onHover,
+  }) => {
+    const [markerRef, marker] = useAdvancedMarkerRef();
 
-  const isSourceListed = record.remittance_status === 'source_listed';
-  const background = isSelected
-    ? '#22d3ee'
-    : isHovered
-      ? '#38bdf8'
-      : isSourceListed
-        ? '#0891b2'
-        : '#d97706';
-  const borderColor = isSelected ? '#ecfeff' : '#082f49';
-  const glyphColor = isSelected ? '#082f49' : '#f8fafc';
+    const isSourceListed = record.remittance_status === 'source_listed';
+    const background = isSelected
+      ? '#22d3ee'
+      : isHovered
+        ? '#38bdf8'
+        : isSourceListed
+          ? '#0891b2'
+          : '#d97706';
+    const borderColor = isSelected ? '#ecfeff' : '#082f49';
+    const glyphColor = isSelected ? '#082f49' : '#f8fafc';
 
-  return (
-    <AdvancedMarker
-      ref={markerRef}
-      position={{ lat: location.lat, lng: location.lng }}
-      title={record.name}
-      zIndex={zIndex}
-      onClick={() => onSelect(record, marker)}
-      onMouseEnter={() => onHover(record.id)}
-      onMouseLeave={() => onHover(null)}
-    >
-      <Pin
-        background={background}
-        borderColor={borderColor}
-        glyphColor={glyphColor}
-        scale={isSelected ? 1.25 : isHovered ? 1.12 : 0.96}
-      />
-    </AdvancedMarker>
-  );
-};
+    return (
+      <AdvancedMarker
+        ref={markerRef}
+        position={{ lat: location.lat, lng: location.lng }}
+        title={record.name}
+        zIndex={zIndex}
+        onClick={() => onSelect(record, marker)}
+        onMouseEnter={() => onHover(record.id)}
+        onMouseLeave={() => onHover(null)}
+      >
+        <Pin
+          background={background}
+          borderColor={borderColor}
+          glyphColor={glyphColor}
+          scale={isSelected ? 1.25 : isHovered ? 1.12 : 0.96}
+        />
+      </AdvancedMarker>
+    );
+  }
+);
 
 interface RouteOverlayProps {
   origin: { lat: number; lng: number } | null;
@@ -368,10 +370,29 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
   const [infoVisible, setInfoVisible] = useState(false);
 
   const pinnedEntries = useMemo(() => {
-    return Object.values(resolvedById)
-      .filter((loc) => Boolean(recordsById[loc.id]))
-      .sort((a, b) => b.lat - a.lat);
-  }, [resolvedById, recordsById]);
+    const picked = new Map<string, ResolvedLocation>();
+    if (selectedRecord && resolvedById[selectedRecord.id]) {
+      picked.set(selectedRecord.id, resolvedById[selectedRecord.id]);
+    }
+    if (routeTarget && resolvedById[routeTarget.id]) {
+      picked.set(routeTarget.id, resolvedById[routeTarget.id]);
+    }
+    for (const rec of visibleRecords) {
+      const loc = resolvedById[rec.id];
+      if (loc && recordsById[rec.id]) {
+        picked.set(rec.id, loc);
+      }
+    }
+    if (picked.size < 40) {
+      for (const loc of Object.values(resolvedById)) {
+        if (picked.size >= 40) break;
+        if (!picked.has(loc.id) && recordsById[loc.id]) {
+          picked.set(loc.id, loc);
+        }
+      }
+    }
+    return Array.from(picked.values()).sort((a, b) => b.lat - a.lat);
+  }, [resolvedById, recordsById, visibleRecords, selectedRecord, routeTarget]);
 
   const selectedLocation = selectedRecord
     ? resolvedById[selectedRecord.id] || null
