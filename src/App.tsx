@@ -154,7 +154,9 @@ function getInitialFiltersFromUrl(): SearchFilters {
 
 export default function App() {
   const [mapsApiKey, setMapsApiKey] = useState<string>(getInitialEnvMapsKey);
-  const [mapEngine, setMapEngine] = useState<'ultra' | 'google'>('ultra');
+  const [mapEngine, setMapEngine] = useState<'ultra' | 'google'>(() =>
+    getInitialEnvMapsKey() ? 'google' : 'ultra'
+  );
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [staticHydration, setStaticHydration] =
     useState<StaticHydrationStatus | null>(null);
@@ -256,7 +258,10 @@ export default function App() {
     let cancelled = false;
     fetchMapsApiKey()
       .then((apiKey) => {
-        if (!cancelled && apiKey) setMapsApiKey(apiKey);
+        if (!cancelled && apiKey) {
+          setMapsApiKey(apiKey);
+          setMapEngine('google');
+        }
       })
       .catch(() => {
         // Ultra cartographic minimap operates without external key

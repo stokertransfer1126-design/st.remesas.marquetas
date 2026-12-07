@@ -357,7 +357,8 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
 }) => {
   const isLoaded = useApiIsLoaded();
   const loadingStatus = useApiLoadingStatus();
-  const [mapTypeId, setMapTypeId] = useState<'roadmap' | 'hybrid'>('roadmap');
+  const [mapTypeId, setMapTypeId] = useState<'roadmap' | 'hybrid' | 'terrain'>('roadmap');
+  const [mapColorScheme, setMapColorScheme] = useState<'LIGHT' | 'DARK'>('LIGHT');
   const [fitTrigger, setFitTrigger] = useState(0);
   const [travelMode, setTravelMode] = useState<'DRIVING' | 'WALKING'>('DRIVING');
   const [routeSummary, setRouteSummary] = useState<RouteSummary | null>(null);
@@ -450,14 +451,35 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
             type="button"
             onClick={() =>
               setMapTypeId((prev) =>
-                prev === 'roadmap' ? 'hybrid' : 'roadmap'
+                prev === 'roadmap'
+                  ? 'hybrid'
+                  : prev === 'hybrid'
+                    ? 'terrain'
+                    : 'roadmap'
               )
             }
-            aria-label="Cambiar tipo de mapa entre calles y satélite"
+            aria-label="Cambiar tipo de mapa entre calles, satélite y relieve"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-[#090d12] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0"
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>{mapTypeId === 'roadmap' ? 'Satélite' : 'Calles'}</span>
+            <span>
+              {mapTypeId === 'roadmap'
+                ? 'Calles'
+                : mapTypeId === 'hybrid'
+                  ? 'Satélite'
+                  : 'Relieve'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setMapColorScheme((prev) => (prev === 'LIGHT' ? 'DARK' : 'LIGHT'))
+            }
+            aria-label="Cambiar estilo visual de Google Maps entre claro y oscuro"
+            className="inline-flex h-8 items-center rounded-lg border border-slate-700/80 bg-[#090d12] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:text-white whitespace-nowrap shrink-0"
+          >
+            <span>{mapColorScheme === 'LIGHT' ? 'Google Claro' : 'Google Oscuro'}</span>
           </button>
 
           {pinnedEntries.length > 0 && (
@@ -521,12 +543,12 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
             defaultCenter={STATE_CAMERA_CENTERS.NC.center}
             defaultZoom={STATE_CAMERA_CENTERS.NC.zoom}
             mapTypeId={mapTypeId}
-            colorScheme="DARK"
+            colorScheme={mapColorScheme}
             gestureHandling="greedy"
             disableDefaultUI={false}
-            streetViewControl={false}
+            streetViewControl={true}
             mapTypeControl={false}
-            fullscreenControl={false}
+            fullscreenControl={true}
             internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
             style={{ width: '100%', height: '100%' }}
             onClick={() => setInfoVisible(false)}
@@ -615,15 +637,50 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                   pixelOffset={[0, -4]}
                   onCloseClick={() => setInfoVisible(false)}
                 >
-                  <div className="max-w-[240px] space-y-1.5 text-slate-100">
-                    <div className="text-xs font-semibold leading-snug text-white">
+                  <div
+                    className={`max-w-[240px] space-y-1.5 ${
+                      mapColorScheme === 'LIGHT'
+                        ? 'text-slate-800'
+                        : 'text-slate-100'
+                    }`}
+                  >
+                    <div
+                      className={`text-xs font-semibold leading-snug ${
+                        mapColorScheme === 'LIGHT'
+                          ? 'text-slate-950'
+                          : 'text-white'
+                      }`}
+                    >
                       {selectedRecord.name}
                     </div>
-                    <p className="text-[11px] leading-relaxed text-slate-300">
+                    {selectedRecord.owner && (
+                      <div
+                        className={`text-[11px] font-semibold ${
+                          mapColorScheme === 'LIGHT'
+                            ? 'text-emerald-700'
+                            : 'text-lime-300'
+                        }`}
+                      >
+                        {selectedRecord.owner} 🤑💸💵
+                      </div>
+                    )}
+                    <p
+                      className={`text-[11px] leading-relaxed ${
+                        mapColorScheme === 'LIGHT'
+                          ? 'text-slate-600'
+                          : 'text-slate-300'
+                      }`}
+                    >
                       {selectedLocation.formattedAddress ||
                         `${selectedRecord.address}, ${selectedRecord.city}, ${selectedRecord.state}`}
                     </p>
-                    <div className="text-[11px] text-cyan-300">
+                    <div
+                      className={`text-[11px] font-medium ${
+                        mapColorScheme === 'LIGHT'
+                          ? 'text-teal-700'
+                          : 'text-cyan-300'
+                      }`}
+                    >
                       {getRecordProviders(selectedRecord).join(' · ') ||
                         'Remesadora por confirmar'}
                     </div>
@@ -631,7 +688,11 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                       <button
                         type="button"
                         onClick={() => onStartRoute(selectedRecord)}
-                        className="text-[11px] font-medium text-cyan-300 underline hover:text-cyan-200"
+                        className={`text-[11px] font-medium underline ${
+                          mapColorScheme === 'LIGHT'
+                            ? 'text-teal-700 hover:text-teal-900'
+                            : 'text-cyan-300 hover:text-cyan-200'
+                        }`}
                       >
                         Cómo llegar
                       </button>
@@ -640,7 +701,11 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                           href={selectedLocation.googleMapsURI}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-[11px] font-medium text-slate-300 underline hover:text-white"
+                          className={`text-[11px] font-medium underline ${
+                            mapColorScheme === 'LIGHT'
+                              ? 'text-slate-700 hover:text-slate-950'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
                         >
                           Google Maps ↗
                         </a>
