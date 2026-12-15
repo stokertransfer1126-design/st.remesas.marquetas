@@ -19,6 +19,7 @@
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="canonical" href="https://stokertransfer1126-design.github.io/st.remesas.marquetas/" />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://stokertransfer1126-design.github.io/st.remesas.marquetas/" />
     <meta property="og:site_name" content="ST Remesas" />
     <meta property="og:locale" content="es_MX" />
     <meta property="og:title" content="ST Remesas · Base Maestra Consolidada y Minimapa Pro" />
@@ -26,13 +27,68 @@
       property="og:description"
       content="519,169 registros únicos consolidados, 16,679 propietarios documentados, padrones oficiales de NM/FL/AR y minimapa cartográfico con clústeres inteligentes, mapa de calor y rutas OSRM."
     />
-    <meta property="og:image" content="./favicon.ico" />
+    <meta property="og:image" content="https://stokertransfer1126-design.github.io/st.remesas.marquetas/favicon.ico" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="ST Remesas · Base Maestra Consolidada y Minimapa Pro" />
     <meta
       name="twitter:description"
       content="Base Maestra unificada de comercios latinos y remesadoras en EE. UU., Canadá, México y Puerto Rico con minimapa profesional en tiempo real."
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/#website",
+            "url": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/",
+            "name": "ST Remesas · Base Maestra Consolidada y Minimapa Pro",
+            "inLanguage": "es-MX",
+            "description": "Buscador minimalista y minimapa interactivo de comercios latinos, tiendas mexicanas, propietarios verificados y agentes de remesas en Estados Unidos, Canadá, México y Puerto Rico.",
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/#app",
+            "name": "ST Remesas · Base Maestra y Minimapa Pro",
+            "url": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "es-MX",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "Dataset",
+            "@id": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/#dataset",
+            "name": "ST Remesas · Base Maestra Consolidada de Agentes de Remesas y Comercios Latinos",
+            "description": "Catálogo unificado de 519,169 registros únicos consolidados (115,812 fichas de remesas/MSB + 403,357 comercios regionales), 16,679 propietarios verificados y padrones oficiales de Nuevo México (FID), Florida (OFR) y Arkansas (ASD).",
+            "url": "https://stokertransfer1126-design.github.io/st.remesas.marquetas/",
+            "inLanguage": "es-MX",
+            "spatialCoverage": ["Estados Unidos", "Canadá", "México", "Puerto Rico"],
+            "keywords": [
+              "ST Remesas",
+              "remesas",
+              "tiendas mexicanas",
+              "comercios latinos",
+              "Barri",
+              "MoneyGram",
+              "Intermex",
+              "Ria",
+              "FinCEN",
+              "FINTRAC"
+            ]
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -42,6 +98,21 @@
   </head>
   <body class="bg-[#06090e] text-slate-100 antialiased selection:bg-teal-500/30 selection:text-teal-100">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:860px;margin:2rem auto;padding:1.5rem;font-family:sans-serif;color:#e2e8f0;">
+        <h1>ST Remesas · Base Maestra Consolidada y Minimapa Pro</h1>
+        <p>Directorio interactivo y minimapa cartográfico con 519,169 registros únicos consolidados de agentes de remesas, tiendas mexicanas y comercios latinos en Estados Unidos, Canadá, México y Puerto Rico, incluyendo 16,679 propietarios documentados y padrones oficiales de Nuevo México, Florida y Arkansas.</p>
+        <nav aria-label="Accesos rápidos del directorio">
+          <ul>
+            <li><a href="./?owners=1">Propietarios documentados</a></li>
+            <li><a href="./?country=US">Comercios y remesas en Estados Unidos</a></li>
+            <li><a href="./?country=MX">Comercios en México</a></li>
+            <li><a href="./?country=CA">Agentes MSB en Canadá</a></li>
+            <li><a href="./?country=PR">Comercios en Puerto Rico</a></li>
+          </ul>
+        </nav>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

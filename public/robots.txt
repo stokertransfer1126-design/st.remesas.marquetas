@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://stokertransfer1126-design.github.io/st.remesas.marquetas/sitemap.xml
