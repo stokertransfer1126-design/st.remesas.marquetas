@@ -80,7 +80,7 @@ export interface ResolvedLocation {
   userRatingCount?: number;
   googleMapsURI?: string;
   openNow?: boolean | null;
-  source: 'exact_gps' | 'google_places' | 'google_geocoding' | 'osm_nominatim';
+  source: 'exact_gps' | 'google_places' | 'google_geocoding' | 'photon' | 'osm_nominatim';
   resolvedAt: number;
 }
 

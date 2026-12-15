@@ -58,11 +58,14 @@ interface BusinessCardProps {
   record: DirectoryRecord;
   resolvedLocation?: ResolvedLocation;
   isSelected: boolean;
+  isActiveCall?: boolean;
+  callOutcomeLabel?: string;
   isLocating: boolean;
   density?: 'cards' | 'rows';
   userLocation: { lat: number; lng: number } | null;
   onLocate: (record: DirectoryRecord) => void;
   onRoute: (record: DirectoryRecord) => void;
+  onStartPhoneCall?: (record: DirectoryRecord) => void;
   onHover: (id: string | null) => void;
 }
 
@@ -70,11 +73,14 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
   record,
   resolvedLocation,
   isSelected,
+  isActiveCall = false,
+  callOutcomeLabel = '',
   isLocating,
   density = 'cards',
   userLocation,
   onLocate,
   onRoute,
+  onStartPhoneCall,
   onHover,
 }) => {
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -186,10 +192,26 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
                   </span>
                   <a
                     href={`tel:${record.phone.replace(/[^\d+]/g, '')}`}
-                    className="font-mono text-teal-300/90 hover:underline shrink-0"
+                    onClick={() => onStartPhoneCall?.(record)}
+                    className={`font-mono hover:underline shrink-0 ${
+                      isActiveCall
+                        ? 'font-bold text-emerald-300'
+                        : 'text-teal-300/90'
+                    }`}
                   >
+                    {isActiveCall ? '📞 ' : ''}
                     {record.phone}
                   </a>
+                </>
+              )}
+              {callOutcomeLabel && (
+                <>
+                  <span className="text-slate-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 shrink-0">
+                    {callOutcomeLabel}
+                  </span>
                 </>
               )}
               {providers.length > 0 && (
@@ -370,13 +392,29 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
         {record.phone ? (
           <a
             href={`tel:${record.phone.replace(/[^\d+]/g, '')}`}
-            className="inline-flex items-center gap-1 font-mono text-teal-300 hover:text-teal-200 hover:underline"
+            onClick={() => onStartPhoneCall?.(record)}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono transition-colors ${
+              isActiveCall
+                ? 'border border-emerald-400/60 bg-emerald-500/20 font-bold text-emerald-200'
+                : 'border border-teal-500/25 bg-teal-500/10 text-teal-300 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-200'
+            }`}
           >
             <Phone className="h-3 w-3" />
             <span>{record.phone}</span>
+            {isActiveCall && (
+              <span className="ml-0.5 font-sans text-[10px] uppercase tracking-wide text-emerald-300">
+                · En llamada
+              </span>
+            )}
           </a>
         ) : (
           <span className="text-slate-500">Sin teléfono publicado</span>
+        )}
+
+        {callOutcomeLabel && (
+          <span className="inline-flex items-center rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+            {callOutcomeLabel}
+          </span>
         )}
 
         {websiteUrl && (

@@ -12,6 +12,7 @@ import type {
 } from '../types/directory';
 import {
   buildFullAddress,
+  cleanStreetForGeocode,
   cleanString,
   DEFAULT_PRIORITY_STATES,
   filterAndSortIndexedRecords,
@@ -135,6 +136,106 @@ interface StaticStore {
 let staticStore: StaticStore | null = null;
 let staticInitPromise: Promise<StaticStore> | null = null;
 const geocodeClientCache = new Map<string, ResolvedLocation>();
+const GEO_LRU_KEY = 'st_marquetas_geo_lru_v1';
+const MAX_GEO_LRU_ITEMS = 500;
+const GEO_LRU_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+let geoLruHydrated = false;
+let geoFlushScheduled = false;
+const inflightGeocodeRequests = new Map<
+  string,
+  Promise<{ location?: ResolvedLocation; error?: string; quotaExceeded?: boolean }>
+>();
+let lastNominatimCallAt = 0;
+let nominatimQueue: Promise<unknown> = Promise.resolve();
+
+function hydrateGeoLruCache(): void {
+  if (geoLruHydrated || typeof window === 'undefined' || !window.localStorage) return;
+  geoLruHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(GEO_LRU_KEY);
+    if (!raw) return;
+    const entries = JSON.parse(raw);
+    const now = Date.now();
+    if (Array.isArray(entries)) {
+      for (const [k, loc] of entries) {
+        if (
+          typeof k === 'string' &&
+          loc &&
+          typeof loc === 'object' &&
+          now - Number(loc.resolvedAt || 0) < GEO_LRU_TTL_MS &&
+          parseValidCoords(loc.lat, loc.lng)
+        ) {
+          geocodeClientCache.set(k, loc as ResolvedLocation);
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getCachedGeocode(id: string): ResolvedLocation | undefined {
+  hydrateGeoLruCache();
+  const entry = geocodeClientCache.get(id);
+  if (!entry) return undefined;
+  if (Date.now() - Number(entry.resolvedAt || 0) >= GEO_LRU_TTL_MS) {
+    geocodeClientCache.delete(id);
+    return undefined;
+  }
+  geocodeClientCache.delete(id);
+  geocodeClientCache.set(id, entry);
+  return entry;
+}
+
+function saveCachedGeocode(id: string, loc: ResolvedLocation): void {
+  hydrateGeoLruCache();
+  if (geocodeClientCache.has(id)) geocodeClientCache.delete(id);
+  geocodeClientCache.set(id, loc);
+  while (geocodeClientCache.size > MAX_GEO_LRU_ITEMS) {
+    const oldest = geocodeClientCache.keys().next().value;
+    if (!oldest) break;
+    geocodeClientCache.delete(oldest);
+  }
+  if (typeof window === 'undefined' || !window.localStorage || geoFlushScheduled) return;
+  geoFlushScheduled = true;
+  const persist = () => {
+    geoFlushScheduled = false;
+    try {
+      window.localStorage.setItem(
+        GEO_LRU_KEY,
+        JSON.stringify([...geocodeClientCache.entries()])
+      );
+    } catch {
+      try {
+        const half = [...geocodeClientCache.entries()].slice(
+          -Math.floor(MAX_GEO_LRU_ITEMS / 2)
+        );
+        window.localStorage.setItem(GEO_LRU_KEY, JSON.stringify(half));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(persist, { timeout: 1200 });
+  } else {
+    window.setTimeout(persist, 450);
+  }
+}
+
+function scheduleNominatim<T>(fn: () => Promise<T>): Promise<T> {
+  const task = nominatimQueue.then(async () => {
+    const wait = Math.max(0, 1080 - (Date.now() - lastNominatimCallAt));
+    if (wait > 0) {
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    lastNominatimCallAt = Date.now();
+    return fn();
+  });
+  nominatimQueue = task.catch(() => {});
+  return task;
+}
+
 const progressListeners = new Set<(status: StaticHydrationStatus) => void>();
 
 function buildHydrationPayload(store: StaticStore): StaticHydrationStatus {
@@ -1066,78 +1167,198 @@ export async function geocodeRecordClient(
     };
   }
 
-  const cached = geocodeClientCache.get(record.id);
+  const cached = getCachedGeocode(record.id);
   if (cached) return { location: cached };
 
-  const mode = await detectBackendMode();
-  if (mode === 'api') {
-    const res = await fetch('/api/maps/geocode', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ record }),
-    });
-    const payload = (await res.json().catch(() => ({}))) as {
-      location?: ResolvedLocation;
-      error?: string;
-      quotaExceeded?: boolean;
-    };
-    if (res.status === 429 || payload.quotaExceeded) {
-      return { error: payload.error, quotaExceeded: true };
-    }
-    if (!res.ok || !payload.location) {
-      return { error: payload.error || 'No se pudo ubicar esta dirección.' };
-    }
-    geocodeClientCache.set(record.id, payload.location);
-    return { location: payload.location };
-  }
+  const inflight = inflightGeocodeRequests.get(record.id);
+  if (inflight) return inflight;
 
-  const fullAddress = buildFullAddress(record);
-  const queries = [
-    fullAddress,
-    [record.city, record.state, record.postal_code, record.country || 'US']
-      .filter(Boolean)
-      .join(', '),
-  ].filter(Boolean);
-
-  for (const q of queries) {
-    try {
-      const url = new URL('https://nominatim.openstreetmap.org/search');
-      url.searchParams.set('q', q);
-      url.searchParams.set('format', 'jsonv2');
-      url.searchParams.set('limit', '1');
-      const res = await fetch(url.toString(), {
-        signal: AbortSignal.timeout(8000),
+  const task = (async (): Promise<{
+    location?: ResolvedLocation;
+    error?: string;
+    quotaExceeded?: boolean;
+  }> => {
+    const mode = await detectBackendMode();
+    if (mode === 'api') {
+      const res = await fetch('/api/maps/geocode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ record }),
       });
-      if (!res.ok) continue;
-      const rows = (await res.json()) as Array<{
-        lat?: string;
-        lon?: string;
-        display_name?: string;
-      }>;
-      const first = rows?.[0];
-      const parsed = first ? parseValidCoords(first.lat, first.lon) : null;
-      if (parsed) {
-        const resolved: ResolvedLocation = {
-          id: record.id,
-          lat: parsed.lat,
-          lng: parsed.lng,
-          formattedAddress: first.display_name || fullAddress,
-          displayName: record.name,
-          googleMapsURI: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-            `${record.name} ${fullAddress}`
-          )}`,
-          source: 'osm_nominatim',
-          resolvedAt: Date.now(),
-        };
-        geocodeClientCache.set(record.id, resolved);
-        return { location: resolved };
+      const payload = (await res.json().catch(() => ({}))) as {
+        location?: ResolvedLocation;
+        error?: string;
+        quotaExceeded?: boolean;
+      };
+      if (res.status === 429 || payload.quotaExceeded) {
+        return { error: payload.error, quotaExceeded: true };
       }
-    } catch {
-      // try next fallback query
+      if (!res.ok || !payload.location) {
+        return { error: payload.error || 'No se pudo ubicar esta dirección.' };
+      }
+      saveCachedGeocode(record.id, payload.location);
+      return { location: payload.location };
     }
-  }
 
-  return { error: `No se encontraron coordenadas exactas para ${record.name}.` };
+    const street = cleanStreetForGeocode(record.address);
+    const city = cleanString(record.city);
+    const state = cleanString(record.state).toUpperCase();
+    const zip5 = cleanString(record.postal_code).split('-')[0].trim();
+    const country = (cleanString(record.country) || 'US').toUpperCase();
+    const normCity = normalizeText(city);
+    const fullAddress = buildFullAddress(record);
+    const mapsQueryUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+      `${record.name} ${fullAddress}`
+    )}`;
+
+    // 1) Fast Photon geocoder with suite-stripped street and country/city/ZIP validation
+    if (street && (city || zip5)) {
+      try {
+        const pUrl = new URL('https://photon.komoot.io/api/');
+        pUrl.searchParams.set(
+          'q',
+          [street, city, state, zip5].filter(Boolean).join(', ')
+        );
+        pUrl.searchParams.set('limit', '4');
+
+        const pRes = await fetch(pUrl.toString(), {
+          signal: AbortSignal.timeout(7000),
+        });
+        if (pRes.ok) {
+          const pData = (await pRes.json()) as {
+            features?: Array<{
+              geometry?: { coordinates?: [number, number] };
+              properties?: {
+                countrycode?: string;
+                postcode?: string;
+                city?: string;
+                district?: string;
+                name?: string;
+                street?: string;
+                housenumber?: string;
+              };
+            }>;
+          };
+          const features = Array.isArray(pData.features) ? pData.features : [];
+          for (const feat of features) {
+            const props = feat.properties || {};
+            const coords = feat.geometry?.coordinates;
+            const parsed = Array.isArray(coords)
+              ? parseValidCoords(coords[1], coords[0])
+              : null;
+            if (!parsed) continue;
+
+            const featCountry = String(props.countrycode || '').toUpperCase();
+            if (
+              country.length === 2 &&
+              featCountry &&
+              featCountry !== country &&
+              !(country === 'PR' && featCountry === 'US')
+            ) {
+              continue;
+            }
+
+            const featZip = String(props.postcode || '').split('-')[0].trim();
+            const featCity = normalizeText(
+              props.city || props.district || props.name || ''
+            );
+            const zipMatches = Boolean(zip5 && featZip && zip5 === featZip);
+            const cityMatches = Boolean(
+              normCity &&
+                featCity &&
+                (featCity.includes(normCity) || normCity.includes(featCity))
+            );
+
+            if (zipMatches || cityMatches) {
+              const formattedParts = [
+                [props.housenumber, props.street || props.name]
+                  .filter(Boolean)
+                  .join(' '),
+                props.city,
+                zip5 || props.postcode,
+              ].filter(Boolean);
+              const resolved: ResolvedLocation = {
+                id: record.id,
+                lat: parsed.lat,
+                lng: parsed.lng,
+                formattedAddress: formattedParts.length
+                  ? formattedParts.join(', ')
+                  : fullAddress,
+                displayName: record.name,
+                googleMapsURI: mapsQueryUrl,
+                source: 'photon',
+                resolvedAt: Date.now(),
+              };
+              saveCachedGeocode(record.id, resolved);
+              return { location: resolved };
+            }
+          }
+        }
+      } catch {
+        // fallback to Nominatim
+      }
+    }
+
+    // 2) Rate-limited Nominatim fallback with cleaned street then city/ZIP centroid
+    const queries = [
+      street && (city || zip5)
+        ? [street, city, state, zip5, country].filter(Boolean).join(', ')
+        : '',
+      [city, state, zip5, country].filter(Boolean).join(', '),
+    ].filter(Boolean);
+
+    for (const q of queries) {
+      try {
+        const resolved = await scheduleNominatim(async () => {
+          const url = new URL('https://nominatim.openstreetmap.org/search');
+          url.searchParams.set('q', q);
+          url.searchParams.set('format', 'jsonv2');
+          url.searchParams.set('limit', '1');
+          if (/^[A-Z]{2}$/.test(country)) {
+            url.searchParams.set(
+              'countrycodes',
+              country === 'PR' ? 'pr,us' : country.toLowerCase()
+            );
+          }
+          const res = await fetch(url.toString(), {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) return null;
+          const rows = (await res.json()) as Array<{
+            lat?: string;
+            lon?: string;
+            display_name?: string;
+          }>;
+          const first = rows?.[0];
+          const parsed = first ? parseValidCoords(first.lat, first.lon) : null;
+          if (!parsed) return null;
+          return {
+            id: record.id,
+            lat: parsed.lat,
+            lng: parsed.lng,
+            formattedAddress: first.display_name || fullAddress,
+            displayName: record.name,
+            googleMapsURI: mapsQueryUrl,
+            source: 'osm_nominatim' as const,
+            resolvedAt: Date.now(),
+          };
+        });
+        if (resolved) {
+          saveCachedGeocode(record.id, resolved);
+          return { location: resolved };
+        }
+      } catch {
+        // try next fallback query
+      }
+    }
+
+    return { error: `No se encontraron coordenadas exactas para ${record.name}.` };
+  })().finally(() => {
+    inflightGeocodeRequests.delete(record.id);
+  });
+
+  inflightGeocodeRequests.set(record.id, task);
+  return task;
 }
 
 export async function computeRouteClient(
@@ -1175,24 +1396,57 @@ export async function computeRouteClient(
     };
   }
 
-  const profile = mode === 'WALKING' ? 'foot' : 'driving';
-  const url = `https://router.project-osrm.org/route/v1/${profile}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (!res.ok) throw new Error('El servicio de rutas no respondió.');
-  const data = (await res.json()) as {
-    routes?: Array<{
-      distance: number;
-      duration: number;
-      geometry?: { coordinates: Array<[number, number]> };
-    }>;
-  };
-  const route = data.routes?.[0];
-  if (!route?.geometry?.coordinates?.length) {
-    throw new Error('No se encontró ruta entre ambos puntos.');
+  const endpoints =
+    mode === 'WALKING'
+      ? [
+          {
+            url: `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`,
+            scaleWalkFromCar: false,
+          },
+          {
+            url: `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`,
+            scaleWalkFromCar: true,
+          },
+        ]
+      : [
+          {
+            url: `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`,
+            scaleWalkFromCar: false,
+          },
+          {
+            url: `https://routing.openstreetmap.de/routed-car/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`,
+            scaleWalkFromCar: false,
+          },
+        ];
+
+  let lastError = 'El servicio de rutas no respondió.';
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint.url, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        routes?: Array<{
+          distance: number;
+          duration: number;
+          geometry?: { coordinates: Array<[number, number]> };
+        }>;
+      };
+      const route = data.routes?.[0];
+      if (!route?.geometry?.coordinates?.length) {
+        lastError = 'No se encontró ruta entre ambos puntos.';
+        continue;
+      }
+      const durationSeconds = endpoint.scaleWalkFromCar
+        ? Math.max(route.duration, route.distance / 1.35)
+        : route.duration;
+      return {
+        distanceMeters: route.distance,
+        durationMillis: durationSeconds * 1000,
+        coordinates: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+      };
+    } catch {
+      lastError = 'No se pudo consultar el servicio de rutas.';
+    }
   }
-  return {
-    distanceMeters: route.distance,
-    durationMillis: route.duration * 1000,
-    coordinates: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
-  };
+  throw new Error(lastError);
 }

@@ -444,5 +444,19 @@ test('v7 filters support ownersOnly, commercial gating, viewport bounds, and pro
   assert.equal(radarRes[1].id, 'CORE-MIAMI-OWNER');
 });
 
+test('geocoding helpers clean suite/unit suffixes and reject invalid or (0,0) coords', async () => {
+  const { cleanStreetForGeocode, parseValidCoords } = await import('./directoryLogic');
+
+  assert.equal(cleanStreetForGeocode('27303 BASELINE ST STE 105'), '27303 BASELINE ST');
+  assert.equal(cleanStreetForGeocode('1440 S ANAHEIM BLVD # A-17'), '1440 S ANAHEIM BLVD');
+  assert.equal(cleanStreetForGeocode('2419 N FAYETTEVILLE ST UNIT B'), '2419 N FAYETTEVILLE ST');
+
+  assert.equal(parseValidCoords('   ', '   '), null);
+  assert.equal(parseValidCoords(null, null), null);
+  assert.equal(parseValidCoords(false, false), null);
+  assert.equal(parseValidCoords(0.00001, -0.00001), null);
+  assert.deepEqual(parseValidCoords('35.2271', '-80.8431'), { lat: 35.2271, lng: -80.8431 });
+});
+
 
 

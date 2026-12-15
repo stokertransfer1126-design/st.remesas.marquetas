@@ -51,7 +51,14 @@ const TILE_ORDER: TileStyle[] = ['dark', 'satellite', 'terrain', 'light'];
 
 const TILE_CONFIGS: Record<
   TileStyle,
-  { label: string; url: string; attribution: string; maxZoom: number }
+  {
+    label: string;
+    url: string;
+    attribution: string;
+    maxZoom: number;
+    maxNativeZoom?: number;
+    labelOverlayUrl?: string;
+  }
 > = {
   dark: {
     label: 'Nocturno',
@@ -60,16 +67,20 @@ const TILE_CONFIGS: Record<
     maxZoom: 19,
   },
   satellite: {
-    label: 'Satélite HD',
+    label: 'Satélite Híbrido',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri',
-    maxZoom: 18,
+    labelOverlayUrl:
+      'https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',
+    attribution: 'Tiles &copy; Esri &mdash; Labels &copy; CARTO',
+    maxZoom: 19,
+    maxNativeZoom: 18,
   },
   terrain: {
     label: 'Relieve',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tiles &copy; Esri',
-    maxZoom: 18,
+    maxZoom: 19,
+    maxNativeZoom: 18,
   },
   light: {
     label: 'Calles HD',
@@ -236,6 +247,7 @@ interface UltraMiniMapProps {
   activeCountryCode: string;
   activeStateCode: string;
   activeScope: 'priority' | 'all';
+  activeQuery?: string;
   activeBounds: MapBoundsFilter | null;
   onApplyBounds: (bounds: MapBoundsFilter | null) => void;
   activeNear: ProximityFilter | null;
@@ -245,6 +257,8 @@ interface UltraMiniMapProps {
   routeTarget: DirectoryRecord | null;
   onStartRoute: (record: DirectoryRecord) => void;
   onClearRoute: () => void;
+  onStartPhoneCall?: (record: DirectoryRecord) => void;
+  onCompressMap?: () => void;
   mapNotice: string | null;
   googleMapsAvailable: boolean;
   onSwitchToGoogleMaps?: () => void;
@@ -271,6 +285,7 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
   activeCountryCode,
   activeStateCode,
   activeScope,
+  activeQuery = '',
   activeBounds,
   onApplyBounds,
   activeNear,
@@ -280,6 +295,8 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
   routeTarget,
   onStartRoute,
   onClearRoute,
+  onStartPhoneCall,
+  onCompressMap,
   mapNotice,
   googleMapsAvailable,
   onSwitchToGoogleMaps,
@@ -288,12 +305,22 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
   const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const labelLayerRef = useRef<L.TileLayer | null>(null);
   const regionalLayerRef = useRef<L.LayerGroup | null>(null);
   const pinnedLayerRef = useRef<L.LayerGroup | null>(null);
   const auxLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const canvasRendererRef = useRef<L.Canvas | null>(null);
   const programmaticMoveRef = useRef(false);
+  const pinnedMarkersRef = useRef<
+    Map<string, { marker: L.Marker; record: DirectoryRecord; baseColor: string }>
+  >(new Map());
+  const lastOpenedPopupIdRef = useRef<string | null>(null);
+  const userMovedManuallyRef = useRef(false);
+  const lastFilterKeyRef = useRef<string>('');
+  const framedWithPointsRef = useRef<string>('');
+  const isExpandedRef = useRef(isExpanded);
+  isExpandedRef.current = isExpanded;
 
   const [tileStyle, setTileStyle] = useState<TileStyle>('dark');
   const [vizMode, setVizMode] = useState<MapVizMode>('clusters');
@@ -393,7 +420,7 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
   const unlocatedVisibleCount = useMemo(
     () =>
       visibleRecords
-        .slice(0, 6)
+        .slice(0, 16)
         .filter((r) => !resolvedById[r.id] && (r.lat == null || r.lng == null)).length,
     [visibleRecords, resolvedById]
   );
@@ -515,13 +542,15 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
 
   // Initialize Leaflet map once
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
+    const container = mapContainerRef.current;
+    if (!container || mapRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
+    const map = L.map(container, {
       center: [STATE_CAMERA_CENTERS.ALL.center.lat, STATE_CAMERA_CENTERS.ALL.center.lng],
       zoom: STATE_CAMERA_CENTERS.ALL.zoom,
       zoomControl: true,
       preferCanvas: true,
+      scrollWheelZoom: false,
     });
 
     L.control
@@ -534,11 +563,24 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
     auxLayerRef.current = L.layerGroup().addTo(map);
     routeLayerRef.current = L.layerGroup().addTo(map);
 
+    const enableScrollZoom = () => {
+      map.scrollWheelZoom.enable();
+    };
+    const handleMouseLeave = () => {
+      if (!isExpandedRef.current) {
+        map.scrollWheelZoom.disable();
+      }
+    };
+
+    map.on('click focus', enableScrollZoom);
+    container.addEventListener('mouseleave', handleMouseLeave);
+
     map.on('zoomend moveend', () => {
       setMapZoom(map.getZoom());
       const c = map.getCenter();
       setCenterCoords({ lat: c.lat, lng: c.lng });
       if (!programmaticMoveRef.current) {
+        userMovedManuallyRef.current = true;
         setViewportDirty(true);
       }
       programmaticMoveRef.current = false;
@@ -547,9 +589,11 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
     mapRef.current = map;
 
     return () => {
+      container.removeEventListener('mouseleave', handleMouseLeave);
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
+      labelLayerRef.current = null;
       regionalLayerRef.current = null;
       pinnedLayerRef.current = null;
       auxLayerRef.current = null;
@@ -572,6 +616,11 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (isExpanded) {
+      map.scrollWheelZoom.enable();
+    } else {
+      map.scrollWheelZoom.disable();
+    }
     const timer = window.setTimeout(() => {
       programmaticMoveRef.current = true;
       map.invalidateSize({ animate: true });
@@ -586,12 +635,25 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
     if (!map) return;
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    if (labelLayerRef.current) {
+      map.removeLayer(labelLayerRef.current);
+      labelLayerRef.current = null;
     }
     const cfg = TILE_CONFIGS[tileStyle];
     tileLayerRef.current = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
       maxZoom: cfg.maxZoom,
+      ...(cfg.maxNativeZoom ? { maxNativeZoom: cfg.maxNativeZoom } : {}),
     }).addTo(map);
+    if (cfg.labelOverlayUrl) {
+      labelLayerRef.current = L.tileLayer(cfg.labelOverlayUrl, {
+        attribution: cfg.attribution,
+        maxZoom: cfg.maxZoom,
+        zIndex: 2,
+      }).addTo(map);
+    }
   }, [tileStyle]);
 
   // Render regional layer: either Smart Spatial Clusters or Direct Canvas Pins
@@ -700,31 +762,48 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
     }
   }, [mapPoints, vizMode, mapZoom, pinnedEntries, onSelectMapPoint]);
 
-  // Render active page / selected markers with elevated interactive DivIcons + luminescent owner styling
+  // Render active page / selected markers once per pinnedEntries change (keeps DOM nodes stable on hover)
   useEffect(() => {
     const layer = pinnedLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
+    pinnedMarkersRef.current.clear();
+    lastOpenedPopupIdRef.current = null;
+
+    const placedCoords: Array<{ lat: number; lng: number }> = [];
 
     for (const { record, loc } of pinnedEntries) {
-      const isSelected = selectedRecord?.id === record.id;
-      const isHovered = hoveredRecordId === record.id;
+      let overlapIdx = 0;
+      for (const prev of placedCoords) {
+        if (Math.abs(prev.lat - loc.lat) < 0.00004 && Math.abs(prev.lng - loc.lng) < 0.00004) {
+          overlapIdx += 1;
+        }
+      }
+      placedCoords.push({ lat: loc.lat, lng: loc.lng });
+
+      let displayLat = loc.lat;
+      let displayLng = loc.lng;
+      if (overlapIdx > 0) {
+        const angle = overlapIdx * 2.39996;
+        const radius = 0.00008 * Math.sqrt(overlapIdx);
+        displayLat += Math.sin(angle) * radius;
+        displayLng += Math.cos(angle) * radius;
+      }
+
       const recHasOwner = hasOwnerName(record);
-      const color = isSelected ? '#22d3ee' : getOriginColor(record.origin);
-      const size = isSelected ? 19 : isHovered ? 16 : recHasOwner ? 15 : 13;
+      const baseColor = getOriginColor(record.origin);
+      const size = recHasOwner ? 15 : 13;
 
       const icon = L.divIcon({
         className: '',
-        html: `<div class="st-pin-dot ${recHasOwner ? 'has-owner' : ''} ${
-          isSelected ? 'is-selected' : ''
-        } ${isHovered ? 'is-hovered' : ''}" style="width:${size}px;height:${size}px;background:${color};"></div>`,
+        html: `<div class="st-pin-dot ${recHasOwner ? 'has-owner' : ''}" style="width:${size}px;height:${size}px;background:${baseColor};"></div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
 
-      const marker = L.marker([loc.lat, loc.lng], {
+      const marker = L.marker([displayLat, displayLng], {
         icon,
-        zIndexOffset: isSelected ? 1100 : isHovered ? 850 : recHasOwner ? 450 : 250,
+        zIndexOffset: recHasOwner ? 450 : 250,
         title: record.name,
       });
 
@@ -739,7 +818,7 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
 
       const popupHtml = `
         <div style="font-family:var(--font-sans);color:#f1f5f9;">
-          <div style="font-size:10px;font-weight:600;color:${color};letter-spacing:0.02em;margin-bottom:3px;">
+          <div style="font-size:10px;font-weight:600;color:${baseColor};letter-spacing:0.02em;margin-bottom:3px;">
             ${escapeHtml(getOriginDisplayLabel(record.origin))} · ${loc.source === 'exact_gps' ? 'GPS 0 ms' : 'Geocodificado'}
           </div>
           <div style="font-size:13px;font-weight:700;line-height:1.3;color:#ffffff;">
@@ -768,12 +847,47 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
       marker.on('mouseout', () => onHoverRecord(null));
 
       marker.addTo(layer);
+      pinnedMarkersRef.current.set(record.id, { marker, record, baseColor });
+    }
+  }, [pinnedEntries, onSelectRecord, onHoverRecord]);
 
-      if (isSelected) {
-        marker.openPopup();
+  // Lightweight in-place highlight & single popup sync for selected/hovered pinned markers
+  useEffect(() => {
+    for (const [id, entry] of pinnedMarkersRef.current.entries()) {
+      const { marker, record, baseColor } = entry;
+      const isSelected = selectedRecord?.id === id;
+      const isHovered = hoveredRecordId === id;
+      const recHasOwner = hasOwnerName(record);
+      const color = isSelected ? '#22d3ee' : baseColor;
+      const size = isSelected ? 19 : isHovered ? 16 : recHasOwner ? 15 : 13;
+
+      marker.setZIndexOffset(isSelected ? 1100 : isHovered ? 850 : recHasOwner ? 450 : 250);
+      const iconEl = marker.getElement();
+      const dotEl = iconEl?.querySelector('.st-pin-dot') as HTMLElement | null;
+      if (iconEl && dotEl) {
+        iconEl.style.width = `${size}px`;
+        iconEl.style.height = `${size}px`;
+        iconEl.style.marginLeft = `${-size / 2}px`;
+        iconEl.style.marginTop = `${-size / 2}px`;
+        dotEl.style.width = `${size}px`;
+        dotEl.style.height = `${size}px`;
+        dotEl.style.background = color;
+        dotEl.classList.toggle('is-selected', isSelected);
+        dotEl.classList.toggle('is-hovered', isHovered);
       }
     }
-  }, [pinnedEntries, selectedRecord, hoveredRecordId, onSelectRecord, onHoverRecord]);
+
+    const selectedId = selectedRecord?.id ?? null;
+    if (!selectedId) {
+      lastOpenedPopupIdRef.current = null;
+    } else if (selectedId !== lastOpenedPopupIdRef.current) {
+      const selectedEntry = pinnedMarkersRef.current.get(selectedId);
+      if (selectedEntry) {
+        lastOpenedPopupIdRef.current = selectedId;
+        selectedEntry.marker.openPopup();
+      }
+    }
+  }, [pinnedEntries, selectedRecord, hoveredRecordId]);
 
   // Render user GPS location, Place focus pin, and Proximity Radar geodesic circle
   useEffect(() => {
@@ -842,18 +956,50 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
     map.flyTo([placeFocus.lat, placeFocus.lng], 11, { duration: 0.8 });
   }, [placeFocus]);
 
-  // Camera framing when changing country / state / scope (when no manual bounds/business is active)
+  // Camera framing when changing country / state / scope / text search (respects manual user pan/zoom)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || selectedLocation || placeFocus || activeBounds || activeNear) return;
 
-    programmaticMoveRef.current = true;
-    if (mapPoints.length > 1 && (activeStateCode || activeCountryCode)) {
+    const trimmedQuery = activeQuery.trim();
+    const filterKey = `${activeCountryCode}|${activeStateCode}|${activeScope}|${trimmedQuery}`;
+    const filterChanged = filterKey !== lastFilterKeyRef.current;
+    if (filterChanged) {
+      lastFilterKeyRef.current = filterKey;
+      userMovedManuallyRef.current = false;
+      framedWithPointsRef.current = '';
+    }
+
+    if (userMovedManuallyRef.current) return;
+
+    const hasRegionalOrSearchFilter = Boolean(activeStateCode || activeCountryCode || trimmedQuery);
+    if (!filterChanged && (!hasRegionalOrSearchFilter || framedWithPointsRef.current === filterKey)) {
+      return;
+    }
+
+    if (hasRegionalOrSearchFilter && mapPoints.length === 1) {
+      programmaticMoveRef.current = true;
+      framedWithPointsRef.current = filterKey;
+      map.flyTo([mapPoints[0].lat, mapPoints[0].lng], 14, { duration: 0.7 });
+      return;
+    }
+
+    if (hasRegionalOrSearchFilter && mapPoints.length > 1) {
       const bounds = L.latLngBounds(mapPoints.slice(0, 220).map((p) => [p.lat, p.lng]));
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 10, animate: true });
+        programmaticMoveRef.current = true;
+        framedWithPointsRef.current = filterKey;
+        map.fitBounds(bounds, {
+          padding: [36, 36],
+          maxZoom: trimmedQuery ? 13 : 10,
+          animate: true,
+        });
         return;
       }
+    }
+
+    if (!filterChanged || (trimmedQuery && !activeStateCode && !activeCountryCode)) {
+      return;
     }
 
     const countryPresetKey = activeCountryCode ? `${activeCountryCode}_COUNTRY` : '';
@@ -864,11 +1010,13 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
         ? STATE_CAMERA_CENTERS.PRIORITY
         : STATE_CAMERA_CENTERS.ALL);
 
+    programmaticMoveRef.current = true;
     map.flyTo([preset.center.lat, preset.center.lng], preset.zoom, { duration: 0.7 });
   }, [
     activeCountryCode,
     activeStateCode,
     activeScope,
+    activeQuery,
     selectedLocation,
     placeFocus,
     activeBounds,
@@ -1143,6 +1291,18 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
               </>
             )}
           </button>
+
+          {onCompressMap && (
+            <button
+              type="button"
+              onClick={onCompressMap}
+              aria-label="Comprimir minimapa"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-800 bg-[#070b11] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-emerald-400/60 hover:text-emerald-200 whitespace-nowrap"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Comprimir</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1233,7 +1393,7 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
 
         {/* Active Place Focus Chip */}
         {placeFocus && (
-          <div className="map-glass-dock absolute left-12 top-3 z-[450] flex max-w-[66%] items-center gap-2 rounded-xl border-amber-500/40 px-3 py-1.5 text-xs text-amber-200">
+          <div className="map-glass-dock absolute bottom-8 left-3 z-[450] flex max-w-[66%] items-center gap-2 rounded-xl border-amber-500/40 px-3 py-1.5 text-xs text-amber-200">
             <span className="truncate">Zona: {placeFocus.label}</span>
             <button
               type="button"
@@ -1456,9 +1616,10 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
               {selectedRecord.phone && (
                 <a
                   href={`tel:${selectedRecord.phone.replace(/[^\d+]/g, '')}`}
-                  className="inline-flex items-center gap-1.5 font-mono text-slate-200 hover:text-white"
+                  onClick={() => onStartPhoneCall?.(selectedRecord)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
                 >
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
+                  <Phone className="h-3.5 w-3.5" />
                   <span>{selectedRecord.phone}</span>
                 </a>
               )}

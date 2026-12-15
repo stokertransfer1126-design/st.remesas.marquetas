@@ -1,0 +1,552 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Globe,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  MessageCircle,
+  Navigation,
+  Pause,
+  Phone,
+  PhoneCall,
+  PhoneOff,
+  Play,
+  RotateCcw,
+  StickyNote,
+  UserCheck,
+} from 'lucide-react';
+import type { DirectoryRecord, ResolvedLocation } from '../types/directory';
+import {
+  buildFullAddress,
+  getOriginDisplayLabel,
+  getRecordProviders,
+  getRemittanceStatusLabel,
+  hasOwnerName,
+} from '../utils/directoryLogic';
+
+export type CallOutcome =
+  | 'contesto'
+  | 'interesado'
+  | 'volver_a_llamar'
+  | 'no_contesto'
+  | 'incorrecto';
+
+export interface SavedCallLog {
+  outcome?: CallOutcome;
+  note?: string;
+  contactName?: string;
+  updatedAt: number;
+}
+
+const CALL_LOGS_STORAGE_KEY = 'st_remesas_call_logs_v1';
+
+const OUTCOME_OPTIONS: Array<{
+  value: CallOutcome;
+  label: string;
+  activeClass: string;
+}> = [
+  {
+    value: 'interesado',
+    label: 'Interesado',
+    activeClass: 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200',
+  },
+  {
+    value: 'contesto',
+    label: 'Contestó',
+    activeClass: 'border-teal-400/70 bg-teal-500/20 text-teal-200',
+  },
+  {
+    value: 'volver_a_llamar',
+    label: 'Volver a llamar',
+    activeClass: 'border-amber-400/70 bg-amber-500/20 text-amber-200',
+  },
+  {
+    value: 'no_contesto',
+    label: 'No contestó',
+    activeClass: 'border-slate-500/80 bg-slate-700/40 text-slate-200',
+  },
+  {
+    value: 'incorrecto',
+    label: 'No existe / Mal',
+    activeClass: 'border-rose-400/70 bg-rose-500/20 text-rose-200',
+  },
+];
+
+export function loadAllCallLogs(): Record<string, SavedCallLog> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(CALL_LOGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCallLogEntry(recordId: string, entry: SavedCallLog): Record<string, SavedCallLog> {
+  const all = loadAllCallLogs();
+  all[recordId] = entry;
+  try {
+    window.localStorage.setItem(CALL_LOGS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage quota errors
+  }
+  return all;
+}
+
+export function getOutcomeLabel(outcome?: CallOutcome): string {
+  if (!outcome) return '';
+  return OUTCOME_OPTIONS.find((o) => o.value === outcome)?.label || '';
+}
+
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function buildWhatsAppUrl(phone: string, country?: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) {
+    const prefix = (country || '').toUpperCase() === 'MX' ? '52' : '1';
+    return `https://wa.me/${prefix}${digits}`;
+  }
+  return `https://wa.me/${digits}`;
+}
+
+interface CallSidebarDockProps {
+  record: DirectoryRecord;
+  resolvedLocation?: ResolvedLocation | null;
+  callStartedAt: number;
+  isMapCompressed: boolean;
+  onToggleMapCompressed: () => void;
+  onEndCall: () => void;
+  onRedial: (record: DirectoryRecord) => void;
+  onStartRoute: (record: DirectoryRecord) => void;
+  savedLog?: SavedCallLog;
+  onSaveLog: (recordId: string, log: SavedCallLog) => void;
+}
+
+export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
+  record,
+  resolvedLocation,
+  callStartedAt,
+  isMapCompressed,
+  onToggleMapCompressed,
+  onEndCall,
+  onRedial,
+  onStartRoute,
+  savedLog,
+  onSaveLog,
+}) => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [timerPaused, setTimerPaused] = useState(false);
+  const [copiedField, setCopiedField] = useState<'phone' | 'address' | null>(null);
+  const [outcome, setOutcome] = useState<CallOutcome | undefined>(savedLog?.outcome);
+  const [note, setNote] = useState(savedLog?.note || '');
+  const [contactName, setContactName] = useState(savedLog?.contactName || '');
+
+  // Sync local editor fields when switching the active call record
+  useEffect(() => {
+    setOutcome(savedLog?.outcome);
+    setNote(savedLog?.note || '');
+    setContactName(savedLog?.contactName || '');
+  }, [record.id, savedLog?.outcome, savedLog?.note, savedLog?.contactName]);
+
+  // Reset elapsed timer when a new call starts
+  useEffect(() => {
+    setElapsedSec(Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000)));
+    setTimerPaused(false);
+  }, [callStartedAt, record.id]);
+
+  useEffect(() => {
+    if (timerPaused) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerPaused]);
+
+  const providers = useMemo(() => getRecordProviders(record), [record]);
+  const fullAddress = useMemo(() => buildFullAddress(record), [record]);
+  const hasOwner = hasOwnerName(record);
+  const cleanTelHref = record.phone ? `tel:${record.phone.replace(/[^\d+]/g, '')}` : '';
+  const whatsappUrl = record.phone ? buildWhatsAppUrl(record.phone, record.country) : '';
+  const googleMapsUrl =
+    resolvedLocation?.googleMapsURI ||
+    record.profiles?.google_maps ||
+    (record.lat != null && record.lng != null
+      ? `https://www.google.com/maps/search/?api=1&query=${record.lat},${record.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          `${record.name} ${fullAddress}`
+        )}`);
+
+  const persistUpdate = (next: Partial<SavedCallLog>) => {
+    const merged: SavedCallLog = {
+      outcome: next.outcome !== undefined ? next.outcome : outcome,
+      note: next.note !== undefined ? next.note : note,
+      contactName: next.contactName !== undefined ? next.contactName : contactName,
+      updatedAt: Date.now(),
+    };
+    onSaveLog(record.id, merged);
+  };
+
+  const handleCopy = async (kind: 'phone' | 'address', value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(kind);
+      window.setTimeout(() => setCopiedField(null), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <aside
+      id="barra-llamada-activa"
+      aria-label="Barra lateral de ficha en llamada"
+      className="flex flex-col overflow-hidden rounded-2xl border border-emerald-500/45 bg-[#0a111a] shadow-[0_14px_40px_rgba(0,0,0,0.55),0_0_24px_rgba(16,185,129,0.12)]"
+    >
+      {/* Live Call Status Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/25 bg-gradient-to-r from-emerald-950/75 via-[#0b1521] to-[#0a111a] px-4 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+          </span>
+          <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+            En llamada
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-200 tabular-nums">
+            <Clock className="h-3 w-3" />
+            {formatElapsed(elapsedSec)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setTimerPaused((p) => !p)}
+            title={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
+            aria-label={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-emerald-400/60 hover:text-white"
+          >
+            {timerPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setElapsedSec(0)}
+            title="Reiniciar cronómetro"
+            aria-label="Reiniciar cronómetro"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-emerald-400/60 hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleMapCompressed}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0d1622] px-2.5 text-[11px] font-medium text-teal-300 transition-colors hover:border-teal-400/60 hover:text-teal-200"
+          >
+            {isMapCompressed ? (
+              <>
+                <Maximize2 className="h-3 w-3" />
+                <span>Ver mapa</span>
+              </>
+            ) : (
+              <>
+                <MapIcon className="h-3 w-3" />
+                <span>Comprimir mapa</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onEndCall}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-500/15 px-2.5 text-[11px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/25"
+          >
+            <PhoneOff className="h-3 w-3" />
+            <span>Colgar</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Selected Business Complete Ficha */}
+      <div className="max-h-[72vh] space-y-3.5 overflow-y-auto p-4">
+        {/* Title + Origin + Owner */}
+        <div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="rounded-md border border-teal-500/35 bg-teal-500/10 px-2 py-0.5 font-medium text-teal-300">
+              {getOriginDisplayLabel(record.origin)}
+            </span>
+            <span className="rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-slate-300">
+              {getRemittanceStatusLabel(record.remittance_status)}
+            </span>
+            {record.category && (
+              <span className="rounded-md border border-slate-800 bg-slate-900/60 px-2 py-0.5 text-slate-400">
+                {record.category}
+              </span>
+            )}
+          </div>
+
+          <h3 className="mt-2 text-base font-bold leading-snug text-white">
+            {record.name}
+          </h3>
+
+          {hasOwner && (
+            <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-lime-400/35 bg-lime-400/10 px-2.5 py-1 text-xs">
+              <span className="text-slate-300">Propietario:</span>
+              <span className="owner-lumen font-bold">
+                {record.owner} 🤑💸💵
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Big Phone Callout & Quick Dial Actions */}
+        <div className="rounded-xl border border-emerald-500/30 bg-[#0d1824] p-3">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+            Teléfono del comercio
+          </div>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-lg font-bold tracking-tight text-emerald-300">
+              {record.phone || 'Sin teléfono publicado'}
+            </span>
+            {record.phone && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <a
+                  href={cleanTelHref}
+                  onClick={() => onRedial(record)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+                >
+                  <PhoneCall className="h-3.5 w-3.5" />
+                  <span>Marcar</span>
+                </a>
+                {whatsappUrl && (
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleCopy('phone', record.phone || '')}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-500"
+                >
+                  {copiedField === 'phone' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Full Address & Location Details */}
+        <div className="rounded-xl border border-slate-800/90 bg-[#0d1420] p-3 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-teal-400" />
+              <div className="min-w-0 text-xs leading-relaxed text-slate-200">
+                <div className="font-medium text-white">
+                  {record.address || 'Dirección no especificada'}
+                </div>
+                <div className="text-slate-400">
+                  {[record.city, record.state, record.postal_code, record.country]
+                    .filter(Boolean)
+                    .join(', ')}
+                </div>
+                {(resolvedLocation || (record.lat != null && record.lng != null)) && (
+                  <div className="mt-0.5 font-mono text-[10px] text-emerald-300/85">
+                    GPS:{' '}
+                    {(resolvedLocation?.lat ?? record.lat)?.toFixed(5)},{' '}
+                    {(resolvedLocation?.lng ?? record.lng)?.toFixed(5)}
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopy('address', fullAddress)}
+              title="Copiar dirección"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900 px-2 text-[11px] text-slate-300 hover:text-white"
+            >
+              {copiedField === 'address' ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onStartRoute(record)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25"
+            >
+              <Navigation className="h-3 w-3" />
+              <span>Trazar ruta</span>
+            </button>
+            <a
+              href={googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 text-[11px] font-medium text-slate-200 hover:border-slate-500"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>Google Maps</span>
+            </a>
+            {record.website && (
+              <a
+                href={record.website}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 text-[11px] font-medium text-cyan-300 hover:border-cyan-500/50"
+              >
+                <Globe className="h-3 w-3" />
+                <span>Sitio web</span>
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Remittance Providers & Source Metadata */}
+        <div className="rounded-xl border border-slate-800/90 bg-[#0d1420] p-3 space-y-2">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+            Remesadoras y fuente
+          </div>
+          {providers.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {providers.map((prov) => (
+                <span
+                  key={prov}
+                  className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-medium text-cyan-200"
+                >
+                  {prov}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Remesadora por confirmar durante la llamada
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] text-slate-400">
+            <span className="font-mono text-slate-500">ID: {record.id}</span>
+            {record.drive_source && (
+              <span className="truncate">Fuente: {record.drive_source}</span>
+            )}
+            {record.evidence_url && record.evidence_url.startsWith('http') && (
+              <a
+                href={record.evidence_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-teal-300 underline hover:text-teal-200"
+              >
+                Ver evidencia ↗
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Live Call Outcome & Notes (persisted in localStorage) */}
+        <div className="rounded-xl border border-slate-800/90 bg-[#0d1420] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+              <StickyNote className="h-3.5 w-3.5 text-teal-400" />
+              Bitácora rápida de llamada
+            </span>
+            {savedLog?.updatedAt && (
+              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+                <CheckCircle2 className="h-3 w-3" />
+                Guardado
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {OUTCOME_OPTIONS.map((opt) => {
+              const active = outcome === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    const nextOutcome = active ? undefined : opt.value;
+                    setOutcome(nextOutcome);
+                    persistUpdate({ outcome: nextOutcome });
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    active
+                      ? opt.activeClass
+                      : 'border-slate-700/80 bg-slate-900/70 text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2">
+            <label className="block">
+              <span className="mb-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
+                <UserCheck className="h-3 w-3 text-lime-300" />
+                Persona que contestó / Dueño confirmado
+              </span>
+              <input
+                type="text"
+                value={contactName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setContactName(val);
+                  persistUpdate({ contactName: val });
+                }}
+                placeholder="Ej. Sr. Juan Pérez (dueño)"
+                className="w-full rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-[11px] text-slate-400">
+                Notas durante la llamada
+              </span>
+              <textarea
+                rows={3}
+                value={note}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNote(val);
+                  persistUpdate({ note: val });
+                }}
+                placeholder="Horario del dueño, remesadoras que manejan, seguimiento..."
+                className="w-full resize-none rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+};

@@ -31,6 +31,7 @@ import type {
   RouteSummary,
 } from '../types/directory';
 import {
+  buildFullAddress,
   formatDistance,
   formatDuration,
   getRecordProviders,
@@ -237,9 +238,29 @@ const RouteOverlayController: React.FC<RouteOverlayProps> = ({
   return null;
 };
 
+function getRecordLocation(
+  rec: DirectoryRecord,
+  resolvedById: Record<string, ResolvedLocation>
+): ResolvedLocation | null {
+  if (resolvedById[rec.id]) return resolvedById[rec.id];
+  if (rec.lat != null && rec.lng != null) {
+    return {
+      id: rec.id,
+      lat: rec.lat,
+      lng: rec.lng,
+      formattedAddress: buildFullAddress(rec),
+      displayName: rec.name,
+      source: 'exact_gps',
+      resolvedAt: Date.now(),
+    };
+  }
+  return null;
+}
+
 interface CameraSyncProps {
   selectedLocation: ResolvedLocation | null;
   placeFocus: SelectedPlaceFocus | null;
+  activeCountryCode?: string;
   activeStateCode: string;
   activeScope: 'priority' | 'all';
   fitTrigger: number;
@@ -250,6 +271,7 @@ interface CameraSyncProps {
 const CameraController: React.FC<CameraSyncProps> = ({
   selectedLocation,
   placeFocus,
+  activeCountryCode = '',
   activeStateCode,
   activeScope,
   fitTrigger,
@@ -279,11 +301,17 @@ const CameraController: React.FC<CameraSyncProps> = ({
 
   useEffect(() => {
     if (!map || selectedLocation || placeFocus) return;
-    const key = activeStateCode || (activeScope === 'priority' ? 'PRIORITY' : 'US');
-    const preset = STATE_CAMERA_CENTERS[key] || STATE_CAMERA_CENTERS.US;
+    const countryPresetKey = activeCountryCode ? `${activeCountryCode}_COUNTRY` : '';
+    const preset =
+      (activeStateCode && STATE_CAMERA_CENTERS[activeStateCode]) ||
+      (countryPresetKey && STATE_CAMERA_CENTERS[countryPresetKey]) ||
+      (activeScope === 'priority'
+        ? STATE_CAMERA_CENTERS.PRIORITY
+        : STATE_CAMERA_CENTERS.ALL) ||
+      STATE_CAMERA_CENTERS.US;
     map.panTo(preset.center);
     map.setZoom(preset.zoom);
-  }, [map, activeStateCode, activeScope, selectedLocation, placeFocus]);
+  }, [map, activeCountryCode, activeStateCode, activeScope, selectedLocation, placeFocus]);
 
   useEffect(() => {
     if (!map || fitTrigger === 0) return;
@@ -323,6 +351,7 @@ interface ConnectedMiniMapProps {
   onClearPlaceFocus: () => void;
   userLocation: { lat: number; lng: number } | null;
   onRequestMyLocation: () => void;
+  activeCountryCode?: string;
   activeStateCode: string;
   activeScope: 'priority' | 'all';
   isExpanded: boolean;
@@ -330,6 +359,8 @@ interface ConnectedMiniMapProps {
   routeTarget: DirectoryRecord | null;
   onStartRoute: (record: DirectoryRecord) => void;
   onClearRoute: () => void;
+  onStartPhoneCall?: (record: DirectoryRecord) => void;
+  onCompressMap?: () => void;
   mapNotice: string | null;
 }
 
@@ -348,6 +379,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
   onClearPlaceFocus,
   userLocation,
   onRequestMyLocation,
+  activeCountryCode = '',
   activeStateCode,
   activeScope,
   isExpanded,
@@ -355,6 +387,8 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
   routeTarget,
   onStartRoute,
   onClearRoute,
+  onStartPhoneCall,
+  onCompressMap,
   mapNotice,
 }) => {
   const isLoaded = useApiIsLoaded();
@@ -371,16 +405,18 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
 
   const pinnedEntries = useMemo(() => {
     const picked = new Map<string, ResolvedLocation>();
-    if (selectedRecord && resolvedById[selectedRecord.id]) {
-      picked.set(selectedRecord.id, resolvedById[selectedRecord.id]);
+    if (selectedRecord) {
+      const selLoc = getRecordLocation(selectedRecord, resolvedById);
+      if (selLoc) picked.set(selectedRecord.id, selLoc);
     }
-    if (routeTarget && resolvedById[routeTarget.id]) {
-      picked.set(routeTarget.id, resolvedById[routeTarget.id]);
+    if (routeTarget) {
+      const rtLoc = getRecordLocation(routeTarget, resolvedById);
+      if (rtLoc) picked.set(routeTarget.id, rtLoc);
     }
     for (const rec of visibleRecords) {
-      const loc = resolvedById[rec.id];
-      if (loc && recordsById[rec.id]) {
-        picked.set(rec.id, loc);
+      if (recordsById[rec.id]) {
+        const loc = getRecordLocation(rec, resolvedById);
+        if (loc) picked.set(rec.id, loc);
       }
     }
     if (picked.size < 40) {
@@ -395,11 +431,11 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
   }, [resolvedById, recordsById, visibleRecords, selectedRecord, routeTarget]);
 
   const selectedLocation = selectedRecord
-    ? resolvedById[selectedRecord.id] || null
+    ? getRecordLocation(selectedRecord, resolvedById)
     : null;
 
   const routeDestinationLocation = routeTarget
-    ? resolvedById[routeTarget.id] || null
+    ? getRecordLocation(routeTarget, resolvedById)
     : null;
 
   const routeOrigin = useMemo(() => {
@@ -422,7 +458,10 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
 
   // Count how many visible cards on this page still need geocoding
   const unlocatedVisibleCount = useMemo(
-    () => visibleRecords.slice(0, 5).filter((r) => !resolvedById[r.id]).length,
+    () =>
+      visibleRecords
+        .slice(0, 16)
+        .filter((r) => !resolvedById[r.id] && (r.lat == null || r.lng == null)).length,
     [visibleRecords, resolvedById]
   );
 
@@ -533,6 +572,18 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
               </>
             )}
           </button>
+
+          {onCompressMap && (
+            <button
+              type="button"
+              onClick={onCompressMap}
+              aria-label="Comprimir minimapa"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#090d12] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:border-emerald-400/60 hover:text-emerald-200 whitespace-nowrap shrink-0"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>Comprimir</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -561,8 +612,8 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
         ) : (
           <GoogleMap
             mapId="DEMO_MAP_ID"
-            defaultCenter={STATE_CAMERA_CENTERS.NC.center}
-            defaultZoom={STATE_CAMERA_CENTERS.NC.zoom}
+            defaultCenter={STATE_CAMERA_CENTERS.ALL.center}
+            defaultZoom={STATE_CAMERA_CENTERS.ALL.zoom}
             mapTypeId={mapTypeId}
             colorScheme={mapColorScheme}
             gestureHandling="greedy"
@@ -577,6 +628,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
             <CameraController
               selectedLocation={selectedLocation}
               placeFocus={placeFocus}
+              activeCountryCode={activeCountryCode}
               activeStateCode={activeStateCode}
               activeScope={activeScope}
               fitTrigger={fitTrigger}
@@ -705,7 +757,20 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                       {getRecordProviders(selectedRecord).join(' · ') ||
                         'Remesadora por confirmar'}
                     </div>
-                    <div className="flex items-center gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      {selectedRecord.phone && (
+                        <a
+                          href={`tel:${selectedRecord.phone.replace(/[^\d+]/g, '')}`}
+                          onClick={() => onStartPhoneCall?.(selectedRecord)}
+                          className={`text-[11px] font-bold underline ${
+                            mapColorScheme === 'LIGHT'
+                              ? 'text-emerald-700 hover:text-emerald-900'
+                              : 'text-emerald-300 hover:text-emerald-200'
+                          }`}
+                        >
+                          📞 Llamar
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => onStartRoute(selectedRecord)}
@@ -880,9 +945,10 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
               {selectedRecord.phone && (
                 <a
                   href={`tel:${selectedRecord.phone.replace(/[^\d+]/g, '')}`}
-                  className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white"
+                  onClick={() => onStartPhoneCall?.(selectedRecord)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
                 >
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
+                  <Phone className="h-3.5 w-3.5" />
                   <span>{selectedRecord.phone}</span>
                 </a>
               )}

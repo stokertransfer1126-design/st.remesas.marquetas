@@ -222,21 +222,46 @@ export function parseValidCoords(
   rawLat: unknown,
   rawLng: unknown
 ): { lat: number; lng: number } | null {
-  if (rawLat === '' || rawLat == null || rawLng === '' || rawLng == null) {
+  if (
+    rawLat === '' ||
+    rawLat == null ||
+    rawLng === '' ||
+    rawLng == null ||
+    typeof rawLat === 'boolean' ||
+    typeof rawLng === 'boolean'
+  ) {
     return null;
   }
-  const lat = Number(rawLat);
-  const lng = Number(rawLng);
+  const sLat = String(rawLat).trim();
+  const sLng = String(rawLng).trim();
+  if (!sLat || !sLng) return null;
+
+  const lat = Number(sLat);
+  const lng = Number(sLng);
   if (
     Number.isFinite(lat) &&
     Number.isFinite(lng) &&
     Math.abs(lat) <= 90 &&
     Math.abs(lng) <= 180 &&
-    (lat !== 0 || lng !== 0)
+    (Math.abs(lat) >= 0.0001 || Math.abs(lng) >= 0.0001)
   ) {
     return { lat, lng };
   }
   return null;
+}
+
+export function cleanStreetForGeocode(rawAddress: unknown): string {
+  let s = cleanString(rawAddress);
+  if (!s) return '';
+  s = s.split(/\r?\n/)[0].trim();
+  s = s.replace(
+    /\s+(?:SUITE|STE|UNIT|APT|APARTMENT|BLDG|BUILDING|FLOOR|FL|ROOM|RM|SPACE|SPC|LOC|LOCAL)\b.*$/i,
+    ''
+  );
+  s = s.replace(/\s*#\s*[A-Za-z0-9-]+.*$/i, '');
+  s = s.replace(/\b(DR|AVE|BLVD|RD|LN|PKWY|HWY)\s+ST\b$/i, '$1');
+  s = s.replace(/[,;]\s*[A-Za-z0-9]{1,4}(?:\s*,\s*[A-Za-z0-9]{1,4})*$/, '');
+  return s.replace(/\s{2,}/g, ' ').trim();
 }
 
 export function mergeProfileUrl(

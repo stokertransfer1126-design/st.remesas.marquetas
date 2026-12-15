@@ -6,9 +6,19 @@ import {
   Download,
   LayoutGrid,
   List,
+  Map as MapIcon,
+  Maximize2,
+  PhoneCall,
   RotateCcw,
 } from 'lucide-react';
 import { BusinessCard } from './components/BusinessCard';
+import {
+  CallSidebarDock,
+  getOutcomeLabel,
+  loadAllCallLogs,
+  saveCallLogEntry,
+  type SavedCallLog,
+} from './components/CallSidebarDock';
 import { ConnectedMiniMap } from './components/ConnectedMiniMap';
 import { SourcesSection } from './components/SourcesSection';
 import { UltraMiniMap } from './components/UltraMiniMap';
@@ -36,6 +46,7 @@ import {
   extractCityFromAddress,
   extractUsStateCodeFromAddress,
   getOriginDisplayLabel,
+  STATE_CAMERA_CENTERS,
 } from './utils/directoryLogic';
 import {
   exportDirectoryRecords,
@@ -203,6 +214,39 @@ export default function App() {
   );
   const [isLocatingUser, setIsLocatingUser] = useState(false);
   const [isMapExpanded, setIsMapExpanded] = useState(false);
+  const [isMapCompressed, setIsMapCompressed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return Boolean(window.sessionStorage.getItem('st_remesas_active_call_v1'));
+    } catch {
+      return false;
+    }
+  });
+  const [activeCallRecord, setActiveCallRecord] = useState<DirectoryRecord | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { record?: DirectoryRecord };
+      return parsed?.record || null;
+    } catch {
+      return null;
+    }
+  });
+  const [callStartedAt, setCallStartedAt] = useState<number>(() => {
+    if (typeof window === 'undefined') return Date.now();
+    try {
+      const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
+      if (!raw) return Date.now();
+      const parsed = JSON.parse(raw) as { startedAt?: number };
+      return parsed?.startedAt || Date.now();
+    } catch {
+      return Date.now();
+    }
+  });
+  const [callLogs, setCallLogs] = useState<Record<string, SavedCallLog>>(() =>
+    loadAllCallLogs()
+  );
   const [routeTarget, setRouteTarget] = useState<DirectoryRecord | null>(null);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
 
@@ -481,26 +525,95 @@ export default function App() {
 
   const handleBatchLocateVisible = useCallback(async () => {
     const candidates = items
-      .filter((item) => !resolvedRef.current[item.id] && item.lat == null)
-      .slice(0, 6);
+      .filter(
+        (item) =>
+          !resolvedRef.current[item.id] &&
+          (item.lat == null || item.lng == null)
+      )
+      .slice(0, PAGE_SIZE);
     if (candidates.length === 0) return;
 
     setIsBatchLocating(true);
     setMapNotice(null);
 
-    let firstResolved: DirectoryRecord | null = null;
-    for (const candidate of candidates) {
-      const result = await locateRecord(candidate, false);
-      if (result && !firstResolved) {
-        firstResolved = candidate;
-      }
-    }
+    const resolvedList: DirectoryRecord[] = [];
+    let cursor = 0;
+    const workerCount = Math.min(3, candidates.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < candidates.length) {
+          const candidate = candidates[cursor++];
+          const result = await locateRecord(candidate, false);
+          if (result) {
+            resolvedList.push(candidate);
+          }
+        }
+      })
+    );
 
-    if (firstResolved && !selectedRecord) {
-      setSelectedRecord(firstResolved);
+    if (resolvedList.length > 0 && !selectedRecord) {
+      setSelectedRecord(resolvedList[0]);
     }
     setIsBatchLocating(false);
   }, [items, locateRecord, selectedRecord]);
+
+  const applyRegionalRouteOrigin = useCallback(
+    (rec: DirectoryRecord, destLoc: ResolvedLocation) => {
+      const normCity = (rec.city || '').trim().toLowerCase();
+      const sameStatePoints = mapPoints.filter((pt) => pt.state === rec.state);
+      const sameCityPoints = normCity
+        ? sameStatePoints.filter((pt) => pt.city.trim().toLowerCase() === normCity)
+        : [];
+      const pool = sameCityPoints.length > 1 ? sameCityPoints : sameStatePoints;
+
+      let originCoords: { lat: number; lng: number } | null = null;
+      if (pool.length > 0) {
+        let sumLat = 0;
+        let sumLng = 0;
+        for (const pt of pool) {
+          sumLat += pt.lat;
+          sumLng += pt.lng;
+        }
+        const avgLat = sumLat / pool.length;
+        const avgLng = sumLng / pool.length;
+        if (Math.hypot(avgLat - destLoc.lat, avgLng - destLoc.lng) >= 0.003) {
+          originCoords = { lat: avgLat, lng: avgLng };
+        }
+      }
+
+      if (!originCoords) {
+        const regionCenter =
+          STATE_CAMERA_CENTERS[rec.state]?.center ||
+          STATE_CAMERA_CENTERS[`${rec.country}_COUNTRY`]?.center;
+        if (regionCenter) {
+          const delta = Math.hypot(
+            regionCenter.lat - destLoc.lat,
+            regionCenter.lng - destLoc.lng
+          );
+          if (delta >= 0.003 && delta <= 1.2) {
+            originCoords = { lat: regionCenter.lat, lng: regionCenter.lng };
+          }
+        }
+      }
+
+      if (!originCoords) {
+        originCoords = { lat: destLoc.lat + 0.014, lng: destLoc.lng - 0.014 };
+      }
+
+      setPlaceFocus({
+        label: `Referencia local (${rec.city || rec.state || rec.country})`,
+        formattedAddress:
+          'Origen regional estimado · activa Cerca de mí para tu GPS exacto',
+        lat: originCoords.lat,
+        lng: originCoords.lng,
+      });
+      setRouteTarget(rec);
+      setMapNotice(
+        'Ruta estimada desde referencia local. Activa «Cerca de mí» si deseas usar tu GPS actual.'
+      );
+    },
+    [mapPoints]
+  );
 
   const handleRequestMyLocation = useCallback(() => {
     if (!navigator.geolocation) {
@@ -537,6 +650,7 @@ export default function App() {
 
   const handleStartRoute = useCallback(
     async (record: DirectoryRecord) => {
+      setIsMapCompressed(false);
       const loc = await locateRecord(record, true);
       if (!loc) return;
 
@@ -554,24 +668,57 @@ export default function App() {
             },
             () => {
               setIsLocatingUser(false);
-              setMapNotice(
-                'Activa «Cerca de mí» para calcular la ruta en tiempo real hasta este comercio.'
-              );
+              applyRegionalRouteOrigin(record, loc);
             },
             { timeout: 6000 }
           );
         } else {
-          setMapNotice(
-            'Activa «Cerca de mí» para trazar la ruta hasta este comercio.'
-          );
+          applyRegionalRouteOrigin(record, loc);
         }
         return;
       }
 
       setRouteTarget(record);
     },
-    [locateRecord, userLocation, placeFocus]
+    [locateRecord, userLocation, placeFocus, applyRegionalRouteOrigin]
   );
+
+  const handleStartPhoneCall = useCallback(
+    (record: DirectoryRecord) => {
+      const startedAt = Date.now();
+      setActiveCallRecord(record);
+      setCallStartedAt(startedAt);
+      setSelectedRecord(record);
+      setRecordsById((prev) => ({ ...prev, [record.id]: record }));
+      setIsMapExpanded(false);
+      setIsMapCompressed(true);
+      try {
+        window.sessionStorage.setItem(
+          'st_remesas_active_call_v1',
+          JSON.stringify({ record, startedAt })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      void locateRecord(record, true);
+    },
+    [locateRecord]
+  );
+
+  const handleEndPhoneCall = useCallback(() => {
+    setActiveCallRecord(null);
+    setIsMapCompressed(false);
+    try {
+      window.sessionStorage.removeItem('st_remesas_active_call_v1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSaveCallLog = useCallback((recordId: string, log: SavedCallLog) => {
+    const nextAll = saveCallLogEntry(recordId, log);
+    setCallLogs(nextAll);
+  }, []);
 
   const handleFiltersChange = useCallback((next: Partial<SearchFilters>) => {
     setFilters((prev) => ({ ...prev, ...next }));
@@ -822,32 +969,96 @@ export default function App() {
               : 'lg:grid-cols-[minmax(0,1.04fr)_minmax(450px,0.96fr)] lg:items-start'
           }`}
         >
-          {/* Sticky Interactive Mini-Map Column */}
+          {/* Sticky Interactive Mini-Map & Active Call Sidebar Column */}
           <div
-            className={
-              isMapExpanded
+            className={`space-y-3 ${
+              isMapExpanded && !isMapCompressed
                 ? 'order-1'
                 : 'order-1 lg:order-2 lg:sticky lg:top-20'
-            }
+            }`}
           >
-            {mapEngine === 'google' && mapsApiKey ? (
-              <div className="space-y-2">
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setMapEngine('ultra')}
-                    className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-[#0b111b] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
-                  >
-                    Volver a Minimapa Cartográfico Pro
-                  </button>
+            {isMapCompressed && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800/90 bg-[#0b111b] px-3.5 py-2.5 shadow-md">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapIcon className="h-4 w-4 shrink-0 text-teal-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-slate-100">
+                      Minimapa comprimido
+                    </div>
+                    <div className="truncate text-[11px] text-slate-400">
+                      {activeCallRecord
+                        ? `${activeCallRecord.name}${activeCallRecord.city ? ` · ${activeCallRecord.city}, ${activeCallRecord.state}` : ''}`
+                        : selectedRecord
+                          ? `${selectedRecord.name}${selectedRecord.city ? ` · ${selectedRecord.city}` : ''}`
+                          : 'Toca para volver a desplegar el mapa'}
+                    </div>
+                  </div>
                 </div>
-                <ConnectedMiniMap
+                <button
+                  type="button"
+                  onClick={() => setIsMapCompressed(false)}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 text-xs font-semibold text-teal-200 transition-colors hover:bg-teal-500/25"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span>Expandir mapa</span>
+                </button>
+              </div>
+            )}
+
+            <div className={isMapCompressed ? 'hidden' : 'block'}>
+              {mapEngine === 'google' && mapsApiKey ? (
+                <div className="space-y-2">
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setMapEngine('ultra')}
+                      className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-[#0b111b] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
+                    >
+                      Volver a Minimapa Cartográfico Pro
+                    </button>
+                  </div>
+                  <ConnectedMiniMap
+                    recordsById={recordsById}
+                    resolvedById={resolvedById}
+                    visibleRecords={items}
+                    selectedRecord={selectedRecord}
+                    hoveredRecordId={hoveredRecordId}
+                    onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                    onHoverRecord={setHoveredRecordId}
+                    onBatchLocateVisible={() => void handleBatchLocateVisible()}
+                    isBatchLocating={isBatchLocating}
+                    locatingRecordId={locatingRecordId}
+                    placeFocus={placeFocus}
+                    onClearPlaceFocus={() => setPlaceFocus(null)}
+                    userLocation={userLocation}
+                    onRequestMyLocation={handleRequestMyLocation}
+                    activeCountryCode={filters.country || ''}
+                    activeStateCode={filters.state}
+                    activeScope={filters.scope}
+                    isExpanded={isMapExpanded}
+                    onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
+                    routeTarget={routeTarget}
+                    onStartRoute={(rec) => void handleStartRoute(rec)}
+                    onClearRoute={() => setRouteTarget(null)}
+                    onStartPhoneCall={handleStartPhoneCall}
+                    onCompressMap={() => {
+                      setIsMapExpanded(false);
+                      setIsMapCompressed(true);
+                    }}
+                    mapNotice={mapNotice}
+                  />
+                </div>
+              ) : (
+                <UltraMiniMap
                   recordsById={recordsById}
                   resolvedById={resolvedById}
                   visibleRecords={items}
+                  mapPoints={mapPoints}
+                  totalGpsMatching={totalGpsMatching}
                   selectedRecord={selectedRecord}
                   hoveredRecordId={hoveredRecordId}
                   onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                  onSelectMapPoint={handleSelectMapPoint}
                   onHoverRecord={setHoveredRecordId}
                   onBatchLocateVisible={() => void handleBatchLocateVisible()}
                   isBatchLocating={isBatchLocating}
@@ -856,50 +1067,43 @@ export default function App() {
                   onClearPlaceFocus={() => setPlaceFocus(null)}
                   userLocation={userLocation}
                   onRequestMyLocation={handleRequestMyLocation}
+                  activeCountryCode={filters.country || ''}
                   activeStateCode={filters.state}
                   activeScope={filters.scope}
+                  activeQuery={filters.query}
+                  activeBounds={filters.bounds || null}
+                  onApplyBounds={handleApplyBounds}
+                  activeNear={filters.near || null}
+                  onApplyNear={handleApplyNear}
                   isExpanded={isMapExpanded}
                   onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
                   routeTarget={routeTarget}
                   onStartRoute={(rec) => void handleStartRoute(rec)}
                   onClearRoute={() => setRouteTarget(null)}
+                  onStartPhoneCall={handleStartPhoneCall}
+                  onCompressMap={() => {
+                    setIsMapExpanded(false);
+                    setIsMapCompressed(true);
+                  }}
                   mapNotice={mapNotice}
+                  googleMapsAvailable={Boolean(mapsApiKey)}
+                  onSwitchToGoogleMaps={() => setMapEngine('google')}
                 />
-              </div>
-            ) : (
-              <UltraMiniMap
-                recordsById={recordsById}
-                resolvedById={resolvedById}
-                visibleRecords={items}
-                mapPoints={mapPoints}
-                totalGpsMatching={totalGpsMatching}
-                selectedRecord={selectedRecord}
-                hoveredRecordId={hoveredRecordId}
-                onSelectRecord={handleSelectRecordFromMapOrDropdown}
-                onSelectMapPoint={handleSelectMapPoint}
-                onHoverRecord={setHoveredRecordId}
-                onBatchLocateVisible={() => void handleBatchLocateVisible()}
-                isBatchLocating={isBatchLocating}
-                locatingRecordId={locatingRecordId}
-                placeFocus={placeFocus}
-                onClearPlaceFocus={() => setPlaceFocus(null)}
-                userLocation={userLocation}
-                onRequestMyLocation={handleRequestMyLocation}
-                activeCountryCode={filters.country || ''}
-                activeStateCode={filters.state}
-                activeScope={filters.scope}
-                activeBounds={filters.bounds || null}
-                onApplyBounds={handleApplyBounds}
-                activeNear={filters.near || null}
-                onApplyNear={handleApplyNear}
-                isExpanded={isMapExpanded}
-                onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
-                routeTarget={routeTarget}
+              )}
+            </div>
+
+            {activeCallRecord && (
+              <CallSidebarDock
+                record={activeCallRecord}
+                resolvedLocation={resolvedById[activeCallRecord.id] || null}
+                callStartedAt={callStartedAt}
+                isMapCompressed={isMapCompressed}
+                onToggleMapCompressed={() => setIsMapCompressed((prev) => !prev)}
+                onEndCall={handleEndPhoneCall}
+                onRedial={handleStartPhoneCall}
                 onStartRoute={(rec) => void handleStartRoute(rec)}
-                onClearRoute={() => setRouteTarget(null)}
-                mapNotice={mapNotice}
-                googleMapsAvailable={Boolean(mapsApiKey)}
-                onSwitchToGoogleMaps={() => setMapEngine('google')}
+                savedLog={callLogs[activeCallRecord.id]}
+                onSaveLog={handleSaveCallLog}
               />
             )}
           </div>
@@ -1038,11 +1242,14 @@ export default function App() {
                       record={record}
                       resolvedLocation={resolvedById[record.id]}
                       isSelected={selectedRecord?.id === record.id}
+                      isActiveCall={activeCallRecord?.id === record.id}
+                      callOutcomeLabel={getOutcomeLabel(callLogs[record.id]?.outcome)}
                       isLocating={locatingRecordId === record.id}
                       density={density}
                       userLocation={userLocation}
                       onLocate={(rec) => void locateRecord(rec, true)}
                       onRoute={(rec) => void handleStartRoute(rec)}
+                      onStartPhoneCall={handleStartPhoneCall}
                       onHover={setHoveredRecordId}
                     />
                   ))}
@@ -1153,6 +1360,13 @@ export default function App() {
       isLocatingUser,
       mapsApiKey,
       isMapExpanded,
+      isMapCompressed,
+      activeCallRecord,
+      callStartedAt,
+      callLogs,
+      handleStartPhoneCall,
+      handleEndPhoneCall,
+      handleSaveCallLog,
       mapEngine,
       recordsById,
       resolvedById,
@@ -1223,7 +1437,7 @@ export default function App() {
                 ? `${totalAll.toLocaleString('es-MX')} · ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
                 : totalAll > 0
                   ? `${totalAll.toLocaleString('es-MX')} activos`
-                  : 'Base Maestra v7'}
+                  : 'Base Maestra v8'}
             </span>
           </a>
 
@@ -1284,12 +1498,34 @@ export default function App() {
         )}
       </main>
 
+      {/* Mobile Floating Active Call Return Pill */}
+      {activeCallRecord && (
+        <div className="fixed bottom-4 right-4 z-50 lg:hidden">
+          <button
+            type="button"
+            onClick={() =>
+              document
+                .getElementById('barra-llamada-activa')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+            className="inline-flex max-w-[85vw] items-center gap-2 rounded-full border border-emerald-400/60 bg-[#071512]/95 px-4 py-2.5 text-xs font-semibold text-emerald-200 shadow-[0_10px_30px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+            </span>
+            <PhoneCall className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+            <span className="truncate">Ficha: {activeCallRecord.name}</span>
+          </button>
+        </div>
+      )}
+
       <footer className="border-t border-slate-800/75 py-6 text-xs text-slate-500">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-3">
             <p>
               <strong className="font-semibold text-slate-300">
-                ST Remesas · Base Maestra Ultra v7
+                ST Remesas · Base Maestra Ultra v8
               </strong>{' '}
               · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
               consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
