@@ -810,18 +810,26 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
       const providers = getRecordProviders(record).slice(0, 3).join(' · ');
       const ownerPopupHtml =
         recHasOwner && record.owner
-          ? `<div style="margin-top:5px;padding:3px 7px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;background:rgba(22,58,36,0.65);border:1px solid rgba(184,255,87,0.42);">
+          ? `<div style="margin-top:6px;padding:3px 9px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;background:rgba(10,56,18,0.88);border:1px solid rgba(57,255,20,0.9);box-shadow:0 0 14px rgba(57,255,20,0.65);">
                <span style="font-size:11px;">🤑💸💵</span>
-               <span style="font-size:11px;font-weight:700;color:#c6ff6b;text-shadow:0 0 9px rgba(184,255,87,0.65);">${escapeHtml(record.owner)}</span>
+               <span style="font-size:11px;font-weight:800;color:#e8ff47;text-shadow:0 0 8px rgba(57,255,20,0.95);">${escapeHtml(record.owner)}</span>
              </div>`
           : '';
+      const cleanTel = record.phone ? record.phone.replace(/[^\d+]/g, '') : '';
+      const phonePopupHtml = record.phone
+        ? `<div style="margin-top:7px;display:flex;align-items:center;gap:8px;">
+             <a href="tel:${escapeHtml(cleanTel)}" data-st-call-btn="1" style="display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;background:rgba(57,255,20,0.18);border:1px solid rgba(57,255,20,0.72);color:#e8ff47;font-family:var(--font-mono);font-size:11px;font-weight:700;text-decoration:none;box-shadow:0 0 12px rgba(57,255,20,0.35);">
+               📞 ${escapeHtml(record.phone)}
+             </a>
+           </div>`
+        : '';
 
       const popupHtml = `
         <div style="font-family:var(--font-sans);color:#f1f5f9;">
-          <div style="font-size:10px;font-weight:600;color:${baseColor};letter-spacing:0.02em;margin-bottom:3px;">
+          <div style="font-size:10px;font-weight:700;color:${baseColor};letter-spacing:0.03em;margin-bottom:3px;">
             ${escapeHtml(getOriginDisplayLabel(record.origin))} · ${loc.source === 'exact_gps' ? 'GPS 0 ms' : 'Geocodificado'}
           </div>
-          <div style="font-size:13px;font-weight:700;line-height:1.3;color:#ffffff;">
+          <div style="font-size:13px;font-weight:800;line-height:1.3;color:#ffffff;">
             ${escapeHtml(record.name)}
           </div>
           ${ownerPopupHtml}
@@ -830,18 +838,27 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
           </div>
           ${
             providers
-              ? `<div style="font-size:11px;color:#67e8f9;margin-top:4px;">${escapeHtml(providers)}</div>`
+              ? `<div style="font-size:11px;font-weight:600;color:#00f5ff;margin-top:4px;">${escapeHtml(providers)}</div>`
               : ''
           }
-          ${
-            record.phone
-              ? `<div style="font-size:11px;font-family:var(--font-mono);color:#94a3b8;margin-top:4px;">${escapeHtml(record.phone)}</div>`
-              : ''
-          }
+          ${phonePopupHtml}
         </div>
       `;
 
-      marker.bindPopup(popupHtml, { maxWidth: 270 });
+      marker.bindPopup(popupHtml, { maxWidth: 280 });
+      marker.on('popupopen', (e) => {
+        const el = e.popup.getElement();
+        const callLink = el?.querySelector('[data-st-call-btn="1"]');
+        if (callLink) {
+          callLink.addEventListener(
+            'click',
+            () => {
+              onStartPhoneCall?.(record);
+            },
+            { once: true }
+          );
+        }
+      });
       marker.on('click', () => onSelectRecord(record));
       marker.on('mouseover', () => onHoverRecord(record.id));
       marker.on('mouseout', () => onHoverRecord(null));
@@ -849,7 +866,7 @@ export const UltraMiniMap: React.FC<UltraMiniMapProps> = ({
       marker.addTo(layer);
       pinnedMarkersRef.current.set(record.id, { marker, record, baseColor });
     }
-  }, [pinnedEntries, onSelectRecord, onHoverRecord]);
+  }, [pinnedEntries, onSelectRecord, onHoverRecord, onStartPhoneCall]);
 
   // Lightweight in-place highlight & single popup sync for selected/hovered pinned markers
   useEffect(() => {

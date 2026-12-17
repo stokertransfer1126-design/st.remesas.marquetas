@@ -20,6 +20,7 @@ import {
   type SavedCallLog,
 } from './components/CallSidebarDock';
 import { ConnectedMiniMap } from './components/ConnectedMiniMap';
+import { LuminousParticles } from './components/LuminousParticles';
 import { SourcesSection } from './components/SourcesSection';
 import { UltraMiniMap } from './components/UltraMiniMap';
 import {
@@ -1403,15 +1404,17 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-[#06090e] text-slate-100">
+    <div className="relative min-h-screen overflow-x-clip bg-[#020307] text-slate-100">
+      <LuminousParticles />
+
       {quotaExceeded && (
         <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 shadow-sm">
           Cuota externa de Google Maps alcanzada. El Minimapa Cartográfico Pro opera al 100%.
         </div>
       )}
 
-      {/* Minimalist Top Header */}
-      <header className="sticky top-0 z-40 border-b border-slate-800/70 bg-[#06090e]/90 backdrop-blur-md">
+      {/* Minimalist Obsidian Neon Top Header */}
+      <header className="sticky top-0 z-40 border-b border-[#39ff14]/20 bg-[#02040a]/82 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-xl">
         <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
           <a
             href="#buscador"
@@ -1419,52 +1422,54 @@ export default function App() {
           >
             <span
               aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-400/35 bg-teal-500/12 font-mono text-xs font-semibold text-teal-200"
+              className="neon-green-glow flex h-8 w-8 items-center justify-center rounded-lg border border-[#39ff14]/70 bg-[#081b0c] font-mono text-xs font-extrabold text-[#e8ff47]"
             >
               ST
             </span>
-            <span>ST Remesas</span>
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-slate-800/90 bg-[#0b111b] px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-300 tabular-nums">
+            <span className="text-white drop-shadow-[0_0_10px_rgba(0,245,255,0.4)]">
+              ST Remesas
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[#39ff14]/35 bg-[#040c08]/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#d8ff38] tabular-nums shadow-[0_0_16px_-6px_rgba(57,255,20,0.65)]">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   (staticHydration && !staticHydration.complete) ||
                   staticHydration?.commercialStreaming
-                    ? 'animate-pulse bg-amber-400'
-                    : 'bg-emerald-400'
+                    ? 'animate-pulse bg-amber-400 shadow-[0_0_8px_#fbbf24]'
+                    : 'bg-[#39ff14] shadow-[0_0_10px_#39ff14]'
                 }`}
               />
               {staticHydration && !staticHydration.complete
                 ? `${totalAll.toLocaleString('es-MX')} · ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
                 : totalAll > 0
                   ? `${totalAll.toLocaleString('es-MX')} activos`
-                  : 'Base Maestra v8'}
+                  : 'Base Maestra v9'}
             </span>
           </a>
 
           <nav
             aria-label="Navegación principal"
-            className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400"
+            className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300"
           >
-            <a href="#buscador" className="transition-colors hover:text-white">
+            <a href="#buscador" className="transition-colors hover:text-[#00f5ff]">
               Buscador
             </a>
-            <a href="#minimapa" className="transition-colors hover:text-white">
+            <a href="#minimapa" className="transition-colors hover:text-[#00f5ff]">
               Minimapa Pro
             </a>
             <button
               type="button"
               onClick={() => handleFiltersChange({ ownersOnly: !filters.ownersOnly })}
-              className="inline-flex items-center gap-1 transition-colors hover:text-[#c6ff6b]"
+              className="inline-flex items-center gap-1 transition-colors hover:text-[#e8ff47]"
             >
               <span className="owner-luminescent">Propietarios</span>
               <span className="owner-emojis" aria-hidden="true">
                 💵
               </span>
             </button>
-            <a href="#cobertura" className="transition-colors hover:text-white">
+            <a href="#cobertura" className="transition-colors hover:text-[#00f5ff]">
               Cobertura
             </a>
-            <a href="#fuentes" className="transition-colors hover:text-white">
+            <a href="#fuentes" className="transition-colors hover:text-[#00f5ff]">
               Fuentes
             </a>
           </nav>
@@ -1474,7 +1479,7 @@ export default function App() {
               type="button"
               onClick={() => void handleExportCsv()}
               disabled={isExporting || total === 0}
-              className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-teal-400 px-3.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="neon-green-glow inline-flex h-9.5 items-center gap-2 rounded-xl bg-gradient-to-r from-[#39ff14] to-[#00f5c4] px-3.5 text-xs font-extrabold text-slate-950 transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               <span>{isExporting ? 'Exportando…' : 'Exportar CSV'}</span>
@@ -1483,7 +1488,7 @@ export default function App() {
         </div>
       </header>
 
-      <main>
+      <main className="relative z-10">
         {mapsApiKey ? (
           <APIProvider
             apiKey={mapsApiKey}
@@ -1508,24 +1513,24 @@ export default function App() {
                 .getElementById('barra-llamada-activa')
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
             }
-            className="inline-flex max-w-[85vw] items-center gap-2 rounded-full border border-emerald-400/60 bg-[#071512]/95 px-4 py-2.5 text-xs font-semibold text-emerald-200 shadow-[0_10px_30px_rgba(0,0,0,0.65)] backdrop-blur-md"
+            className="neon-green-glow inline-flex max-w-[85vw] items-center gap-2 rounded-full border border-[#39ff14]/75 bg-[#041209]/95 px-4 py-2.5 text-xs font-bold text-[#e8ff47] backdrop-blur-md"
           >
             <span className="relative flex h-2 w-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#39ff14] opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#39ff14]" />
             </span>
-            <PhoneCall className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+            <PhoneCall className="h-3.5 w-3.5 shrink-0 text-[#39ff14]" />
             <span className="truncate">Ficha: {activeCallRecord.name}</span>
           </button>
         </div>
       )}
 
-      <footer className="border-t border-slate-800/75 py-6 text-xs text-slate-500">
+      <footer className="relative z-10 border-t border-[#39ff14]/18 bg-[#02040a]/75 py-6 text-xs text-slate-400 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-3">
             <p>
-              <strong className="font-semibold text-slate-300">
-                ST Remesas · Base Maestra Ultra v8
+              <strong className="font-semibold text-white">
+                ST Remesas · Base Maestra Ultra v9
               </strong>{' '}
               · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
               consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
@@ -1538,7 +1543,7 @@ export default function App() {
           </div>
           <a
             href="#buscador"
-            className="text-slate-400 transition-colors hover:text-white"
+            className="text-slate-300 transition-colors hover:text-[#39ff14]"
           >
             Volver arriba ↑
           </a>

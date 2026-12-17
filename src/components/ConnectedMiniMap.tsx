@@ -35,6 +35,7 @@ import {
   formatDistance,
   formatDuration,
   getRecordProviders,
+  hasOwnerName,
   STATE_CAMERA_CENTERS,
 } from '../utils/directoryLogic';
 import type { SelectedPlaceFocus } from './UnifiedSearchBar';
@@ -65,22 +66,29 @@ const DirectoryMarkerItem: React.FC<MarkerEntryProps> = React.memo(
     const [markerRef, marker] = useAdvancedMarkerRef();
 
     const isSourceListed = record.remittance_status === 'source_listed';
+    const isOwner = hasOwnerName(record);
     const background = isSelected
-      ? '#22d3ee'
+      ? '#00f5ff'
       : isHovered
-        ? '#38bdf8'
-        : isSourceListed
-          ? '#0891b2'
-          : '#d97706';
-    const borderColor = isSelected ? '#ecfeff' : '#082f49';
-    const glyphColor = isSelected ? '#082f49' : '#f8fafc';
+        ? '#e879f9'
+        : isOwner
+          ? '#39ff14'
+          : isSourceListed
+            ? '#00d9b5'
+            : '#ffbe0b';
+    const borderColor = isSelected
+      ? '#ffffff'
+      : isOwner
+        ? '#f4ff8a'
+        : '#040812';
+    const glyphColor = isSelected || isOwner ? '#031206' : '#f8fafc';
 
     return (
       <AdvancedMarker
         ref={markerRef}
         position={{ lat: location.lat, lng: location.lng }}
-        title={record.name}
-        zIndex={zIndex}
+        title={isOwner ? `${record.name} · ${record.owner}` : record.name}
+        zIndex={isOwner && !isSelected ? zIndex + 300 : zIndex}
         onClick={() => onSelect(record, marker)}
         onMouseEnter={() => onHover(record.id)}
         onMouseLeave={() => onHover(null)}
@@ -89,7 +97,7 @@ const DirectoryMarkerItem: React.FC<MarkerEntryProps> = React.memo(
           background={background}
           borderColor={borderColor}
           glyphColor={glyphColor}
-          scale={isSelected ? 1.25 : isHovered ? 1.12 : 0.96}
+          scale={isSelected ? 1.32 : isHovered ? 1.18 : isOwner ? 1.1 : 0.96}
         />
       </AdvancedMarker>
     );
@@ -419,9 +427,9 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
         if (loc) picked.set(rec.id, loc);
       }
     }
-    if (picked.size < 40) {
+    if (picked.size < 60) {
       for (const loc of Object.values(resolvedById)) {
-        if (picked.size >= 40) break;
+        if (picked.size >= 60) break;
         if (!picked.has(loc.id) && recordsById[loc.id]) {
           picked.set(loc.id, loc);
         }
@@ -473,7 +481,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
     <section
       id="minimapa"
       aria-label="Minimapa conectado de Google Maps Platform"
-      className="flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-[#0e141c]"
+      className="flex flex-col overflow-hidden rounded-2xl border border-[#39ff14]/25 bg-[#04070e]/95 shadow-[0_18px_46px_-18px_rgba(0,0,0,0.95),0_0_28px_-14px_rgba(57,255,20,0.35)] backdrop-blur-md"
     >
       {/* Mini-map Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 px-4 py-3">
@@ -710,50 +718,20 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                   pixelOffset={[0, -4]}
                   onCloseClick={() => setInfoVisible(false)}
                 >
-                  <div
-                    className={`max-w-[240px] space-y-1.5 ${
-                      mapColorScheme === 'LIGHT'
-                        ? 'text-slate-800'
-                        : 'text-slate-100'
-                    }`}
-                  >
-                    <div
-                      className={`text-xs font-semibold leading-snug ${
-                        mapColorScheme === 'LIGHT'
-                          ? 'text-slate-950'
-                          : 'text-white'
-                      }`}
-                    >
+                  <div className="max-w-[255px] space-y-1.5 text-slate-100">
+                    <div className="text-xs font-bold leading-snug text-white">
                       {selectedRecord.name}
                     </div>
                     {selectedRecord.owner && (
-                      <div
-                        className={`text-[11px] font-semibold ${
-                          mapColorScheme === 'LIGHT'
-                            ? 'text-emerald-700'
-                            : 'text-lime-300'
-                        }`}
-                      >
+                      <div className="owner-luminescent text-[11px]">
                         {selectedRecord.owner} 🤑💸💵
                       </div>
                     )}
-                    <p
-                      className={`text-[11px] leading-relaxed ${
-                        mapColorScheme === 'LIGHT'
-                          ? 'text-slate-600'
-                          : 'text-slate-300'
-                      }`}
-                    >
+                    <p className="text-[11px] leading-relaxed text-slate-300">
                       {selectedLocation.formattedAddress ||
                         `${selectedRecord.address}, ${selectedRecord.city}, ${selectedRecord.state}`}
                     </p>
-                    <div
-                      className={`text-[11px] font-medium ${
-                        mapColorScheme === 'LIGHT'
-                          ? 'text-teal-700'
-                          : 'text-cyan-300'
-                      }`}
-                    >
+                    <div className="text-[11px] font-semibold text-cyan-300">
                       {getRecordProviders(selectedRecord).join(' · ') ||
                         'Remesadora por confirmar'}
                     </div>
@@ -762,11 +740,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                         <a
                           href={`tel:${selectedRecord.phone.replace(/[^\d+]/g, '')}`}
                           onClick={() => onStartPhoneCall?.(selectedRecord)}
-                          className={`text-[11px] font-bold underline ${
-                            mapColorScheme === 'LIGHT'
-                              ? 'text-emerald-700 hover:text-emerald-900'
-                              : 'text-emerald-300 hover:text-emerald-200'
-                          }`}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#39ff14]/60 bg-[#39ff14]/15 px-2 py-0.5 text-[11px] font-bold text-[#e8ff47] hover:bg-[#39ff14]/25"
                         >
                           📞 Llamar
                         </a>
@@ -774,11 +748,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                       <button
                         type="button"
                         onClick={() => onStartRoute(selectedRecord)}
-                        className={`text-[11px] font-medium underline ${
-                          mapColorScheme === 'LIGHT'
-                            ? 'text-teal-700 hover:text-teal-900'
-                            : 'text-cyan-300 hover:text-cyan-200'
-                        }`}
+                        className="text-[11px] font-semibold text-cyan-300 underline hover:text-cyan-200"
                       >
                         Cómo llegar
                       </button>
@@ -787,11 +757,7 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
                           href={selectedLocation.googleMapsURI}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`text-[11px] font-medium underline ${
-                            mapColorScheme === 'LIGHT'
-                              ? 'text-slate-700 hover:text-slate-950'
-                              : 'text-slate-300 hover:text-white'
-                          }`}
+                          className="text-[11px] font-medium text-slate-300 underline hover:text-white"
                         >
                           Google Maps ↗
                         </a>
@@ -808,14 +774,34 @@ export const ConnectedMiniMap: React.FC<ConnectedMiniMapProps> = ({
           type="button"
           onClick={onRequestMyLocation}
           aria-label="Centrar minimapa en mi ubicación"
-          className="absolute right-3 top-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700/90 bg-[#0e141c]/95 text-slate-200 shadow-lg transition-colors hover:border-cyan-400/70 hover:text-cyan-300"
+          className="map-glass-dock absolute right-3 top-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-lg text-cyan-200 transition-colors hover:border-[#39ff14]/70 hover:text-[#39ff14]"
         >
           <LocateFixed className="h-4 w-4" />
         </button>
 
+        {/* Detailed HUD Telemetry & Neon Pin Legend */}
+        <div className="map-glass-dock pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl px-2.5 py-1.5 text-[10px] text-slate-200">
+          <span className="inline-flex items-center gap-1 font-mono font-semibold text-white tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-[#39ff14] shadow-[0_0_8px_#39ff14]" />
+            Dueño
+          </span>
+          <span className="inline-flex items-center gap-1 font-mono text-cyan-200">
+            <span className="h-2 w-2 rounded-full bg-[#00d9b5] shadow-[0_0_8px_#00f5ff]" />
+            Remesas
+          </span>
+          <span className="inline-flex items-center gap-1 font-mono text-amber-200">
+            <span className="h-2 w-2 rounded-full bg-[#ffbe0b] shadow-[0_0_8px_#ffbe0b]" />
+            Prospección
+          </span>
+          <span className="text-slate-600" aria-hidden="true">|</span>
+          <span className="font-mono text-[#e8ff47] tabular-nums">
+            {pinnedEntries.length} pines
+          </span>
+        </div>
+
         {/* Active Place Focus Chip */}
         {placeFocus && (
-          <div className="absolute left-3 top-3 z-10 flex max-w-[80%] items-center gap-2 rounded-lg border border-amber-500/40 bg-[#0e141c]/95 px-3 py-1.5 text-xs text-amber-200 shadow-lg">
+          <div className="map-glass-dock absolute left-3 top-3 z-10 flex max-w-[80%] items-center gap-2 rounded-lg border-amber-400/50 px-3 py-1.5 text-xs text-amber-200">
             <span className="truncate">Zona: {placeFocus.label}</span>
             <button
               type="button"
