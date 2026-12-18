@@ -7,28 +7,27 @@ interface Particle {
   vy: number;
   radius: number;
   color: string;
-  glow: string;
   alpha: number;
   phase: number;
   speed: number;
 }
 
-const NEON_PALETTE: Array<{ color: string; glow: string; weight: number }> = [
-  { color: '#39ff14', glow: 'rgba(57, 255, 20, 0.85)', weight: 32 }, // Ultra Neon Green
-  { color: '#ccff00', glow: 'rgba(204, 255, 0, 0.85)', weight: 22 }, // Acid Lime Lumen
-  { color: '#00f5ff', glow: 'rgba(0, 245, 255, 0.82)', weight: 20 }, // Electric Cyan
-  { color: '#00ffa6', glow: 'rgba(0, 255, 166, 0.8)', weight: 10 },  // Emerald Pulse
-  { color: '#ffd166', glow: 'rgba(255, 209, 102, 0.8)', weight: 8 }, // Luminous Gold
-  { color: '#e879f9', glow: 'rgba(232, 121, 249, 0.78)', weight: 8 }, // Neon Magenta
+const NEON_PALETTE: Array<{ color: string; weight: number }> = [
+  { color: '#39ff14', weight: 34 }, // Ultra Neon Green
+  { color: '#d4ff2a', weight: 22 }, // Acid Lime Lumen
+  { color: '#00f5ff', weight: 20 }, // Electric Cyan
+  { color: '#00ffa6', weight: 10 }, // Emerald Pulse
+  { color: '#ffd166', weight: 7 },  // Luminous Gold
+  { color: '#e879f9', weight: 7 },  // Neon Magenta
 ];
 
-function pickNeonColor(): { color: string; glow: string } {
+function pickNeonColor(): string {
   let r = Math.random() * 100;
   for (const item of NEON_PALETTE) {
     r -= item.weight;
-    if (r <= 0) return { color: item.color, glow: item.glow };
+    if (r <= 0) return item.color;
   }
-  return NEON_PALETTE[0];
+  return NEON_PALETTE[0].color;
 }
 
 export const LuminousParticles: React.FC = React.memo(() => {
@@ -45,60 +44,60 @@ export const LuminousParticles: React.FC = React.memo(() => {
       return;
     }
 
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
     let animId = 0;
     let width = 0;
     let height = 0;
-    let dpr = 1;
     let particles: Particle[] = [];
-    let isHidden = document.hidden;
+    let paused = document.hidden;
 
     const init = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Keep 1x CSS pixel canvas for ultra-low GPU memory on mobile alongside Maps
       width = window.innerWidth;
       height = window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      canvas.width = width;
+      canvas.height = height;
 
       const isMobile = width < 768;
-      const count = isMobile ? 30 : 62;
-      particles = Array.from({ length: count }, () => {
-        const swatch = pickNeonColor();
-        return {
-          x: Math.random() * width,
-          y: Math.random() * height,
-          vx: (Math.random() - 0.5) * (isMobile ? 0.22 : 0.34),
-          vy: -(0.08 + Math.random() * (isMobile ? 0.24 : 0.36)),
-          radius: 1.1 + Math.random() * 2.1,
-          color: swatch.color,
-          glow: swatch.glow,
-          alpha: 0.32 + Math.random() * 0.58,
-          phase: Math.random() * Math.PI * 2,
-          speed: 0.015 + Math.random() * 0.025,
-        };
-      });
+      const count = isMobile ? 22 : 52;
+      particles = Array.from({ length: count }, () => ({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: (Math.random() - 0.5) * (isMobile ? 0.18 : 0.3),
+        vy: -(0.07 + Math.random() * (isMobile ? 0.2 : 0.32)),
+        radius: 1.2 + Math.random() * 2.0,
+        color: pickNeonColor(),
+        alpha: 0.35 + Math.random() * 0.55,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.018 + Math.random() * 0.025,
+      }));
     };
 
     init();
 
     const onResize = () => init();
     const onVisibility = () => {
-      isHidden = document.hidden;
+      paused = document.hidden;
     };
+    const onBlur = () => {
+      paused = true;
+    };
+    const onFocus = () => {
+      paused = document.hidden;
+    };
+
     window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
 
     let lastFrame = 0;
     const render = (ts: number) => {
       animId = window.requestAnimationFrame(render);
-      if (isHidden) return;
-      // Smooth 30-45fps cap to stay feather-light on mobile GPU alongside Google Maps
-      if (ts - lastFrame < 26) return;
+      if (paused) return;
+      if (ts - lastFrame < 38) return; // Smooth ~26fps ultra-lightweight loop
       lastFrame = ts;
 
       ctx.clearRect(0, 0, width, height);
@@ -109,33 +108,34 @@ export const LuminousParticles: React.FC = React.memo(() => {
         p.y += p.vy;
         p.phase += p.speed;
 
-        if (p.y < -12) {
-          p.y = height + 12;
+        if (p.y < -10) {
+          p.y = height + 10;
           p.x = Math.random() * width;
         }
-        if (p.x < -12) p.x = width + 12;
-        if (p.x > width + 12) p.x = -12;
+        if (p.x < -10) p.x = width + 10;
+        if (p.x > width + 10) p.x = -10;
 
-        const twinkle = 0.52 + 0.48 * Math.sin(p.phase);
-        const a = Math.max(0.14, Math.min(0.95, p.alpha * twinkle));
+        const twinkle = 0.5 + 0.5 * Math.sin(p.phase);
+        const a = Math.max(0.14, Math.min(0.92, p.alpha * twinkle));
 
-        // Soft luminous outer aura
-        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.radius * 5.2);
-        grad.addColorStop(0, p.glow);
-        grad.addColorStop(0.35, p.color);
-        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
-        ctx.globalAlpha = a * 0.62;
-        ctx.fillStyle = grad;
+        // Soft luminous outer halo (no per-frame gradient allocation!)
+        ctx.globalAlpha = a * 0.22;
+        ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius * 5.2, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.radius * 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mid neon ring
+        ctx.globalAlpha = a * 0.55;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 1.9, 0, Math.PI * 2);
         ctx.fill();
 
         // Bright luminescent core
-        ctx.globalAlpha = Math.min(1, a + 0.18);
+        ctx.globalAlpha = Math.min(1, a + 0.15);
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius * 0.65, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.radius * 0.68, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -146,6 +146,8 @@ export const LuminousParticles: React.FC = React.memo(() => {
     return () => {
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);

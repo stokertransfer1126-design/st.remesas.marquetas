@@ -20,6 +20,7 @@ import {
   type SavedCallLog,
 } from './components/CallSidebarDock';
 import { ConnectedMiniMap } from './components/ConnectedMiniMap';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LuminousParticles } from './components/LuminousParticles';
 import { SourcesSection } from './components/SourcesSection';
 import { UltraMiniMap } from './components/UltraMiniMap';
@@ -215,23 +216,29 @@ export default function App() {
   );
   const [isLocatingUser, setIsLocatingUser] = useState(false);
   const [isMapExpanded, setIsMapExpanded] = useState(false);
-  const [isMapCompressed, setIsMapCompressed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return Boolean(window.sessionStorage.getItem('st_remesas_active_call_v1'));
-    } catch {
-      return false;
-    }
-  });
   const [activeCallRecord, setActiveCallRecord] = useState<DirectoryRecord | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
       const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
       if (!raw) return null;
       const parsed = JSON.parse(raw) as { record?: DirectoryRecord };
-      return parsed?.record || null;
+      if (parsed?.record && parsed.record.id && parsed.record.name) {
+        return parsed.record;
+      }
+      return null;
     } catch {
       return null;
+    }
+  });
+  const [isMapCompressed, setIsMapCompressed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as { record?: DirectoryRecord };
+      return Boolean(parsed?.record?.id && parsed?.record?.name);
+    } catch {
+      return false;
     }
   });
   const [callStartedAt, setCallStartedAt] = useState<number>(() => {
@@ -240,7 +247,9 @@ export default function App() {
       const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
       if (!raw) return Date.now();
       const parsed = JSON.parse(raw) as { startedAt?: number };
-      return parsed?.startedAt || Date.now();
+      return typeof parsed?.startedAt === 'number' && Number.isFinite(parsed.startedAt)
+        ? parsed.startedAt
+        : Date.now();
     } catch {
       return Date.now();
     }
@@ -684,27 +693,28 @@ export default function App() {
     [locateRecord, userLocation, placeFocus, applyRegionalRouteOrigin]
   );
 
-  const handleStartPhoneCall = useCallback(
-    (record: DirectoryRecord) => {
-      const startedAt = Date.now();
+  const handleStartPhoneCall = useCallback((record: DirectoryRecord) => {
+    const startedAt = Date.now();
+    try {
+      window.sessionStorage.setItem(
+        'st_remesas_active_call_v1',
+        JSON.stringify({ record, startedAt })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    // Defer heavy UI transition so Android/iOS native tel: dialer opens instantaneously without freezing
+    window.setTimeout(() => {
       setActiveCallRecord(record);
       setCallStartedAt(startedAt);
       setSelectedRecord(record);
-      setRecordsById((prev) => ({ ...prev, [record.id]: record }));
+      setRecordsById((prev) =>
+        prev[record.id] ? prev : { ...prev, [record.id]: record }
+      );
       setIsMapExpanded(false);
       setIsMapCompressed(true);
-      try {
-        window.sessionStorage.setItem(
-          'st_remesas_active_call_v1',
-          JSON.stringify({ record, startedAt })
-        );
-      } catch {
-        // ignore storage errors
-      }
-      void locateRecord(record, true);
-    },
-    [locateRecord]
-  );
+    }, 80);
+  }, []);
 
   const handleEndPhoneCall = useCallback(() => {
     setActiveCallRecord(null);
@@ -1006,25 +1016,61 @@ export default function App() {
               </div>
             )}
 
-            <div className={isMapCompressed ? 'hidden' : 'block'}>
-              {mapEngine === 'google' && mapsApiKey ? (
-                <div className="space-y-2">
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setMapEngine('ultra')}
-                      className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-[#0b111b] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
-                    >
-                      Volver a Minimapa Cartográfico Pro
-                    </button>
+            {!isMapCompressed && (
+              <ErrorBoundary fallbackTitle="El minimapa se recuperó de una pausa del navegador.">
+                {mapEngine === 'google' && mapsApiKey ? (
+                  <div className="space-y-2">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setMapEngine('ultra')}
+                        className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-[#0b111b] px-3 text-xs font-medium text-teal-300 hover:border-teal-400/60"
+                      >
+                        Volver a Minimapa Cartográfico Pro
+                      </button>
+                    </div>
+                    <ConnectedMiniMap
+                      recordsById={recordsById}
+                      resolvedById={resolvedById}
+                      visibleRecords={items}
+                      selectedRecord={selectedRecord}
+                      hoveredRecordId={hoveredRecordId}
+                      onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                      onHoverRecord={setHoveredRecordId}
+                      onBatchLocateVisible={() => void handleBatchLocateVisible()}
+                      isBatchLocating={isBatchLocating}
+                      locatingRecordId={locatingRecordId}
+                      placeFocus={placeFocus}
+                      onClearPlaceFocus={() => setPlaceFocus(null)}
+                      userLocation={userLocation}
+                      onRequestMyLocation={handleRequestMyLocation}
+                      activeCountryCode={filters.country || ''}
+                      activeStateCode={filters.state}
+                      activeScope={filters.scope}
+                      isExpanded={isMapExpanded}
+                      onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
+                      routeTarget={routeTarget}
+                      onStartRoute={(rec) => void handleStartRoute(rec)}
+                      onClearRoute={() => setRouteTarget(null)}
+                      onStartPhoneCall={handleStartPhoneCall}
+                      onCompressMap={() => {
+                        setIsMapExpanded(false);
+                        setIsMapCompressed(true);
+                      }}
+                      mapNotice={mapNotice}
+                    />
                   </div>
-                  <ConnectedMiniMap
+                ) : (
+                  <UltraMiniMap
                     recordsById={recordsById}
                     resolvedById={resolvedById}
                     visibleRecords={items}
+                    mapPoints={mapPoints}
+                    totalGpsMatching={totalGpsMatching}
                     selectedRecord={selectedRecord}
                     hoveredRecordId={hoveredRecordId}
                     onSelectRecord={handleSelectRecordFromMapOrDropdown}
+                    onSelectMapPoint={handleSelectMapPoint}
                     onHoverRecord={setHoveredRecordId}
                     onBatchLocateVisible={() => void handleBatchLocateVisible()}
                     isBatchLocating={isBatchLocating}
@@ -1036,6 +1082,11 @@ export default function App() {
                     activeCountryCode={filters.country || ''}
                     activeStateCode={filters.state}
                     activeScope={filters.scope}
+                    activeQuery={filters.query}
+                    activeBounds={filters.bounds || null}
+                    onApplyBounds={handleApplyBounds}
+                    activeNear={filters.near || null}
+                    onApplyNear={handleApplyNear}
                     isExpanded={isMapExpanded}
                     onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
                     routeTarget={routeTarget}
@@ -1047,65 +1098,28 @@ export default function App() {
                       setIsMapCompressed(true);
                     }}
                     mapNotice={mapNotice}
+                    googleMapsAvailable={Boolean(mapsApiKey)}
+                    onSwitchToGoogleMaps={() => setMapEngine('google')}
                   />
-                </div>
-              ) : (
-                <UltraMiniMap
-                  recordsById={recordsById}
-                  resolvedById={resolvedById}
-                  visibleRecords={items}
-                  mapPoints={mapPoints}
-                  totalGpsMatching={totalGpsMatching}
-                  selectedRecord={selectedRecord}
-                  hoveredRecordId={hoveredRecordId}
-                  onSelectRecord={handleSelectRecordFromMapOrDropdown}
-                  onSelectMapPoint={handleSelectMapPoint}
-                  onHoverRecord={setHoveredRecordId}
-                  onBatchLocateVisible={() => void handleBatchLocateVisible()}
-                  isBatchLocating={isBatchLocating}
-                  locatingRecordId={locatingRecordId}
-                  placeFocus={placeFocus}
-                  onClearPlaceFocus={() => setPlaceFocus(null)}
-                  userLocation={userLocation}
-                  onRequestMyLocation={handleRequestMyLocation}
-                  activeCountryCode={filters.country || ''}
-                  activeStateCode={filters.state}
-                  activeScope={filters.scope}
-                  activeQuery={filters.query}
-                  activeBounds={filters.bounds || null}
-                  onApplyBounds={handleApplyBounds}
-                  activeNear={filters.near || null}
-                  onApplyNear={handleApplyNear}
-                  isExpanded={isMapExpanded}
-                  onToggleExpand={() => setIsMapExpanded((prev) => !prev)}
-                  routeTarget={routeTarget}
-                  onStartRoute={(rec) => void handleStartRoute(rec)}
-                  onClearRoute={() => setRouteTarget(null)}
-                  onStartPhoneCall={handleStartPhoneCall}
-                  onCompressMap={() => {
-                    setIsMapExpanded(false);
-                    setIsMapCompressed(true);
-                  }}
-                  mapNotice={mapNotice}
-                  googleMapsAvailable={Boolean(mapsApiKey)}
-                  onSwitchToGoogleMaps={() => setMapEngine('google')}
-                />
-              )}
-            </div>
+                )}
+              </ErrorBoundary>
+            )}
 
             {activeCallRecord && (
-              <CallSidebarDock
-                record={activeCallRecord}
-                resolvedLocation={resolvedById[activeCallRecord.id] || null}
-                callStartedAt={callStartedAt}
-                isMapCompressed={isMapCompressed}
-                onToggleMapCompressed={() => setIsMapCompressed((prev) => !prev)}
-                onEndCall={handleEndPhoneCall}
-                onRedial={handleStartPhoneCall}
-                onStartRoute={(rec) => void handleStartRoute(rec)}
-                savedLog={callLogs[activeCallRecord.id]}
-                onSaveLog={handleSaveCallLog}
-              />
+              <ErrorBoundary fallbackTitle="La barra de llamada se recuperó de un error temporal.">
+                <CallSidebarDock
+                  record={activeCallRecord}
+                  resolvedLocation={resolvedById[activeCallRecord.id] || null}
+                  callStartedAt={callStartedAt}
+                  isMapCompressed={isMapCompressed}
+                  onToggleMapCompressed={() => setIsMapCompressed((prev) => !prev)}
+                  onEndCall={handleEndPhoneCall}
+                  onRedial={() => setCallStartedAt(Date.now())}
+                  onStartRoute={(rec) => void handleStartRoute(rec)}
+                  savedLog={callLogs[activeCallRecord.id]}
+                  onSaveLog={handleSaveCallLog}
+                />
+              </ErrorBoundary>
             )}
           </div>
 

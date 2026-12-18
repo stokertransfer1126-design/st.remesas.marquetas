@@ -177,13 +177,31 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
   const providers = useMemo(() => getRecordProviders(record), [record]);
   const fullAddress = useMemo(() => buildFullAddress(record), [record]);
   const hasOwner = hasOwnerName(record);
-  const cleanTelHref = record.phone ? `tel:${record.phone.replace(/[^\d+]/g, '')}` : '';
+  const cleanTelHref = useMemo(() => {
+    const raw = (record.phone || '').trim();
+    if (!raw) return '';
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    return raw.startsWith('+') ? `tel:+${digits}` : `tel:${digits}`;
+  }, [record.phone]);
   const whatsappUrl = record.phone ? buildWhatsAppUrl(record.phone, record.country) : '';
+
+  const safeCoords = useMemo(() => {
+    const rawLat = resolvedLocation?.lat ?? record.lat;
+    const rawLng = resolvedLocation?.lng ?? record.lng;
+    const lat = typeof rawLat === 'number' ? rawLat : Number(rawLat);
+    const lng = typeof rawLng === 'number' ? rawLng : Number(rawLng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+      return { lat, lng };
+    }
+    return null;
+  }, [resolvedLocation?.lat, resolvedLocation?.lng, record.lat, record.lng]);
+
   const googleMapsUrl =
     resolvedLocation?.googleMapsURI ||
     record.profiles?.google_maps ||
-    (record.lat != null && record.lng != null
-      ? `https://www.google.com/maps/search/?api=1&query=${record.lat},${record.lng}`
+    (safeCoords
+      ? `https://www.google.com/maps/search/?api=1&query=${safeCoords.lat},${safeCoords.lng}`
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
           `${record.name} ${fullAddress}`
         )}`);
@@ -319,12 +337,12 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
             <span className="font-mono text-lg font-bold tracking-tight text-emerald-300">
               {record.phone || 'Sin teléfono publicado'}
             </span>
-            {record.phone && (
+            {record.phone && cleanTelHref && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <a
                   href={cleanTelHref}
                   onClick={() => onRedial(record)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#39ff14] px-3 text-xs font-extrabold text-slate-950 transition-all hover:brightness-110"
                 >
                   <PhoneCall className="h-3.5 w-3.5" />
                   <span>Marcar</span>
@@ -376,11 +394,9 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
                     .filter(Boolean)
                     .join(', ')}
                 </div>
-                {(resolvedLocation || (record.lat != null && record.lng != null)) && (
+                {safeCoords && (
                   <div className="mt-0.5 font-mono text-[10px] text-emerald-300/85">
-                    GPS:{' '}
-                    {(resolvedLocation?.lat ?? record.lat)?.toFixed(5)},{' '}
-                    {(resolvedLocation?.lng ?? record.lng)?.toFixed(5)}
+                    GPS: {safeCoords.lat.toFixed(5)}, {safeCoords.lng.toFixed(5)}
                   </div>
                 )}
               </div>
