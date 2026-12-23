@@ -69,7 +69,15 @@ interface BusinessCardProps {
   onHover: (id: string | null) => void;
 }
 
-export const BusinessCard: React.FC<BusinessCardProps> = ({
+function buildSafeTelHref(phone?: string): string {
+  const raw = (phone || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return '';
+  return raw.startsWith('+') ? `tel:+${digits}` : `tel:${digits}`;
+}
+
+export const BusinessCard: React.FC<BusinessCardProps> = React.memo(({
   record,
   resolvedLocation,
   isSelected,
@@ -90,6 +98,7 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
   const fullAddress = buildFullAddress(record);
   const isSourceListed = record.remittance_status === 'source_listed';
   const hasOwner = hasOwnerName(record);
+  const safeTelHref = buildSafeTelHref(record.phone);
   const hasBuiltInGps =
     Boolean(record.has_gps) || (record.lat != null && record.lng != null);
 
@@ -185,18 +194,18 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
                   ? ` · ${record.country}`
                   : ''}
               </span>
-              {record.phone && (
+              {record.phone && safeTelHref && (
                 <>
                   <span className="text-slate-700" aria-hidden="true">
                     ·
                   </span>
                   <a
-                    href={`tel:${record.phone.replace(/[^\d+]/g, '')}`}
+                    href={safeTelHref}
                     onClick={() => onStartPhoneCall?.(record)}
                     className={`font-mono hover:underline shrink-0 ${
                       isActiveCall
-                        ? 'font-bold text-emerald-300'
-                        : 'text-teal-300/90'
+                        ? 'font-bold text-[#39ff14]'
+                        : 'text-[#39ff14]/90'
                     }`}
                   >
                     {isActiveCall ? '📞 ' : ''}
@@ -301,12 +310,14 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
       id={`record-${record.id}`}
       onMouseEnter={() => onHover(record.id)}
       onMouseLeave={() => onHover(null)}
-      className={`rounded-2xl border p-4 transition-all duration-150 ${
-        isSelected
-          ? 'border-teal-400/70 bg-[#0f1b27] shadow-lg shadow-teal-950/30'
-          : hasOwner
-            ? 'surface-card border-[#b8ff57]/28 hover:border-[#b8ff57]/50'
-            : 'surface-card hover:border-slate-700/90'
+      className={`rounded-2xl border p-4 transition-colors duration-150 ${
+        isActiveCall
+          ? 'border-[#39ff14]/80 bg-[#07150d] shadow-[0_0_24px_-8px_rgba(57,255,20,0.45)]'
+          : isSelected
+            ? 'border-[#00f5ff]/75 bg-[#091624] shadow-lg shadow-cyan-950/30'
+            : hasOwner
+              ? 'surface-card border-[#39ff14]/30 hover:border-[#39ff14]/55'
+              : 'surface-card hover:border-slate-700/90'
       }`}
     >
       {/* Top Meta Line */}
@@ -388,21 +399,21 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
       )}
 
       {/* Contact & Evidence Status Line */}
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        {record.phone ? (
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+        {record.phone && safeTelHref ? (
           <a
-            href={`tel:${record.phone.replace(/[^\d+]/g, '')}`}
+            href={safeTelHref}
             onClick={() => onStartPhoneCall?.(record)}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-mono transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-colors ${
               isActiveCall
-                ? 'border border-emerald-400/60 bg-emerald-500/20 font-bold text-emerald-200'
-                : 'border border-teal-500/25 bg-teal-500/10 text-teal-300 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-200'
+                ? 'border border-[#39ff14] bg-[#39ff14] text-slate-950 font-extrabold'
+                : 'border border-[#39ff14]/45 bg-[#39ff14]/12 text-[#e8ff47] hover:border-[#39ff14] hover:bg-[#39ff14]/22'
             }`}
           >
-            <Phone className="h-3 w-3" />
+            <Phone className="h-3.5 w-3.5" />
             <span>{record.phone}</span>
             {isActiveCall && (
-              <span className="ml-0.5 font-sans text-[10px] uppercase tracking-wide text-emerald-300">
+              <span className="ml-0.5 font-sans text-[10px] uppercase tracking-wide">
                 · En llamada
               </span>
             )}
@@ -603,4 +614,4 @@ export const BusinessCard: React.FC<BusinessCardProps> = ({
       )}
     </article>
   );
-};
+});

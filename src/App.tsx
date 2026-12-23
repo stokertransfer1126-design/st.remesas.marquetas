@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
-  ChevronLeft,
-  ChevronRight,
   Download,
   LayoutGrid,
   List,
@@ -22,6 +20,7 @@ import {
 import { ConnectedMiniMap } from './components/ConnectedMiniMap';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LuminousParticles } from './components/LuminousParticles';
+import { PaginationBar } from './components/PaginationBar';
 import { SourcesSection } from './components/SourcesSection';
 import { UltraMiniMap } from './components/UltraMiniMap';
 import {
@@ -165,6 +164,28 @@ function getInitialFiltersFromUrl(): SearchFilters {
   };
 }
 
+const LAST_PAGE_STORAGE_KEY = 'st_remesas_last_page_v1';
+
+function getInitialPageFromUrl(): number {
+  if (typeof window === 'undefined') return 1;
+  const params = new URLSearchParams(window.location.search);
+  const rawUrlPage = params.get('page');
+  if (rawUrlPage) {
+    const parsed = Number.parseInt(rawUrlPage, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  }
+  try {
+    const saved = window.sessionStorage.getItem(LAST_PAGE_STORAGE_KEY);
+    if (saved) {
+      const parsed = Number.parseInt(saved, 10);
+      if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 1;
+}
+
 export default function App() {
   const [mapsApiKey, setMapsApiKey] = useState<string>(getInitialEnvMapsKey);
   const [mapEngine, setMapEngine] = useState<'ultra' | 'google'>(() =>
@@ -175,7 +196,7 @@ export default function App() {
     useState<StaticHydrationStatus | null>(null);
 
   const [filters, setFilters] = useState<SearchFilters>(getInitialFiltersFromUrl);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState<number>(getInitialPageFromUrl);
   const [density, setDensity] = useState<'cards' | 'rows'>('cards');
 
   const [items, setItems] = useState<DirectoryRecord[]>([]);
@@ -273,7 +294,7 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
   }, []);
 
-  // Sync URL query parameters & document title
+  // Sync URL query parameters, session page persistence & document title
   useEffect(() => {
     const params = new URLSearchParams();
     if (filters.query.trim()) params.set('q', filters.query.trim());
@@ -288,6 +309,13 @@ export default function App() {
     if (filters.ownersOnly) params.set('owners', '1');
     if (filters.includeCommercial) params.set('commercial', '1');
     if (filters.sort !== 'priority') params.set('sort', filters.sort);
+    if (page > 1) params.set('page', String(page));
+
+    try {
+      window.sessionStorage.setItem(LAST_PAGE_STORAGE_KEY, String(page));
+    } catch {
+      // ignore storage errors
+    }
 
     const searchStr = params.toString();
     const nextRelativeUrl = searchStr
@@ -301,11 +329,12 @@ export default function App() {
     if (filters.state) titleParts.push(filters.state);
     else if (filters.country) titleParts.push(filters.country);
     if (filters.provider) titleParts.push(filters.provider);
+    if (page > 1) titleParts.push(`Pág. ${page}`);
     document.title =
       titleParts.length > 0
         ? `${titleParts.join(' · ')} — ST Remesas · Base Maestra`
         : 'ST Remesas · Base Maestra Consolidada y Minimapa Pro';
-  }, [filters]);
+  }, [filters, page]);
 
   useEffect(() => {
     if (mapsApiKey) return;
@@ -333,13 +362,18 @@ export default function App() {
       try {
         const data = await searchDirectory(activeFilters, activePage, PAGE_SIZE);
         const pageItems = data.items || [];
+        const nextTotalPages = Math.max(1, data.totalPages || 1);
+
+        if (activePage > nextTotalPages) {
+          setPage(nextTotalPages);
+        }
 
         setItems(pageItems);
         setTotal(data.total || 0);
         setTotalPriority(data.totalPriority || 0);
         setTotalAll(data.totalAll || 0);
         setTotalWithGps(data.totalWithGps || 0);
-        setTotalPages(data.totalPages || 1);
+        setTotalPages(nextTotalPages);
         setFacets(data.facets || EMPTY_FACETS);
         if (data.stats) setStats(data.stats);
         if (Array.isArray(data.priorityStates) && data.priorityStates.length > 0) {
@@ -693,18 +727,10 @@ export default function App() {
     [locateRecord, userLocation, placeFocus, applyRegionalRouteOrigin]
   );
 
-  const handleStartPhoneCall = useCallback((record: DirectoryRecord) => {
-    const startedAt = Date.now();
-    try {
-      window.sessionStorage.setItem(
-        'st_remesas_active_call_v1',
-        JSON.stringify({ record, startedAt })
-      );
-    } catch {
-      // ignore storage errors
-    }
-    // Defer heavy UI transition so Android/iOS native tel: dialer opens instantaneously without freezing
-    window.setTimeout(() => {
+  const pendingCallTimerRef = useRef<number | null>(null);
+
+  const activateCallSidebar = useCallback(
+    (record: DirectoryRecord, startedAt: number) => {
       setActiveCallRecord(record);
       setCallStartedAt(startedAt);
       setSelectedRecord(record);
@@ -713,10 +739,69 @@ export default function App() {
       );
       setIsMapExpanded(false);
       setIsMapCompressed(true);
-    }, 80);
-  }, []);
+    },
+    []
+  );
+
+  // Sync active call sidebar cleanly when returning from Android/iOS native phone dialer
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      try {
+        const raw = window.sessionStorage.getItem('st_remesas_active_call_v1');
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          record?: DirectoryRecord;
+          startedAt?: number;
+        };
+        if (parsed?.record?.id && parsed.record.name) {
+          activateCallSidebar(
+            parsed.record,
+            typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now()
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (pendingCallTimerRef.current !== null) {
+        window.clearTimeout(pendingCallTimerRef.current);
+      }
+    };
+  }, [activateCallSidebar]);
+
+  const handleStartPhoneCall = useCallback(
+    (record: DirectoryRecord) => {
+      const startedAt = Date.now();
+      try {
+        window.sessionStorage.setItem(
+          'st_remesas_active_call_v1',
+          JSON.stringify({ record, startedAt })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      if (pendingCallTimerRef.current !== null) {
+        window.clearTimeout(pendingCallTimerRef.current);
+      }
+      // Keep main thread 100% idle during native Android/iOS tel: dialer handoff,
+      // then compress minimap & reveal call sidebar smoothly.
+      pendingCallTimerRef.current = window.setTimeout(() => {
+        pendingCallTimerRef.current = null;
+        activateCallSidebar(record, startedAt);
+      }, 420);
+    },
+    [activateCallSidebar]
+  );
 
   const handleEndPhoneCall = useCallback(() => {
+    if (pendingCallTimerRef.current !== null) {
+      window.clearTimeout(pendingCallTimerRef.current);
+      pendingCallTimerRef.current = null;
+    }
     setActiveCallRecord(null);
     setIsMapCompressed(false);
     try {
@@ -730,6 +815,25 @@ export default function App() {
     const nextAll = saveCallLogEntry(recordId, log);
     setCallLogs(nextAll);
   }, []);
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    window.scrollTo({ top: 150, behavior: 'smooth' });
+  }, []);
+
+  const handleLocateFromCard = useCallback(
+    (rec: DirectoryRecord) => {
+      void locateRecord(rec, true);
+    },
+    [locateRecord]
+  );
+
+  const handleRouteFromCard = useCallback(
+    (rec: DirectoryRecord) => {
+      void handleStartRoute(rec);
+    },
+    [handleStartRoute]
+  );
 
   const handleFiltersChange = useCallback((next: Partial<SearchFilters>) => {
     setFilters((prev) => ({ ...prev, ...next }));
@@ -887,66 +991,72 @@ export default function App() {
   const workspaceContent = useMemo(
     () => (
       <div className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
-        {/* Clean Minimalist Header + Consolidated Telemetry */}
+        {/* Clean Minimalist Header + Consolidated Telemetry Tiles */}
         <section className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-[-0.025em] text-white sm:text-3xl [text-wrap:balance]">
+              <h1 className="text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-3xl [text-wrap:balance]">
                 Base Maestra de Remesas y{' '}
-                <span className="text-teal-300">Minimapa Cartográfico</span>
+                <span className="bg-gradient-to-r from-[#39ff14] via-[#00f5c4] to-[#00f5ff] bg-clip-text text-transparent">
+                  Minimapa Pro
+                </span>
               </h1>
               <span className="slogan-pill-lumen">
                 <span className="slogan-lumen-lime">ya pegatis wey 🤑💸🔥</span>
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Consolidación integral EE. UU., Canadá, México y Puerto Rico · búsqueda
-              instantánea de comercios, conectores y propietarios verificados.
+              instantánea de comercios, conectores, teléfonos y propietarios verificados.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-800/70 pt-3 text-xs text-slate-400 tabular-nums lg:border-t-0 lg:pt-0">
-            <div>
-              <span className="block font-mono text-base font-semibold text-white">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex lg:flex-wrap lg:items-stretch lg:gap-2.5 tabular-nums">
+            <div className="kpi-tile rounded-xl px-3 py-2">
+              <span className="block font-mono text-sm font-bold text-white sm:text-base">
                 {totalAll.toLocaleString('es-MX')}
               </span>
-              <span className="text-[11px] text-slate-400">
-                base curada activa
+              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                Base curada
               </span>
             </div>
-            <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
-            <div>
-              <span className="owner-luminescent block font-mono text-base">
+            <button
+              type="button"
+              onClick={() => handleFiltersChange({ ownersOnly: !filters.ownersOnly })}
+              className={`kpi-tile rounded-xl px-3 py-2 text-left transition-colors ${
+                filters.ownersOnly
+                  ? 'border-[#39ff14]/75 bg-[#091c0e]'
+                  : 'border-[#39ff14]/25 hover:border-[#39ff14]/55'
+              }`}
+              title="Filtrar comercios con propietario verificado"
+            >
+              <span className="owner-luminescent block font-mono text-sm sm:text-base">
                 {(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
                 <span className="owner-emojis" aria-hidden="true">
-                  🤑💸💵
+                  🤑💵
                 </span>
               </span>
-              <span className="text-[11px] text-slate-400">
-                con propietario
+              <span className="text-[10px] font-medium uppercase tracking-wide text-lime-200/80">
+                Propietarios
               </span>
-            </div>
-            <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
-            <div>
-              <span className="block font-mono text-base font-semibold text-emerald-300">
+            </button>
+            <div className="kpi-tile rounded-xl border-emerald-500/20 px-3 py-2">
+              <span className="block font-mono text-sm font-bold text-emerald-300 sm:text-base">
                 {stats.totalWithGps.toLocaleString('es-MX')}
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
                 GPS exacto
               </span>
             </div>
             {totalConsolidatedUniverse > totalAll && (
-              <>
-                <div className="h-7 w-px bg-slate-800/80" aria-hidden="true" />
-                <div>
-                  <span className="block font-mono text-base font-semibold text-cyan-300">
-                    {totalConsolidatedUniverse.toLocaleString('es-MX')}
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    universo total
-                  </span>
-                </div>
-              </>
+              <div className="kpi-tile rounded-xl border-cyan-500/20 px-3 py-2">
+                <span className="block font-mono text-sm font-bold text-[#00f5ff] sm:text-base">
+                  {totalConsolidatedUniverse.toLocaleString('es-MX')}
+                </span>
+                <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                  Universo total
+                </span>
+              </div>
             )}
           </div>
         </section>
@@ -1149,9 +1259,18 @@ export default function App() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {exportNotice && (
                   <span className="text-teal-300">{exportNotice}</span>
+                )}
+
+                {totalPages > 1 && (
+                  <PaginationBar
+                    page={page}
+                    totalPages={totalPages}
+                    onPageChange={handlePageChange}
+                    compact
+                  />
                 )}
 
                 <div
@@ -1262,54 +1381,19 @@ export default function App() {
                       isLocating={locatingRecordId === record.id}
                       density={density}
                       userLocation={userLocation}
-                      onLocate={(rec) => void locateRecord(rec, true)}
-                      onRoute={(rec) => void handleStartRoute(rec)}
+                      onLocate={handleLocateFromCard}
+                      onRoute={handleRouteFromCard}
                       onStartPhoneCall={handleStartPhoneCall}
                       onHover={setHoveredRecordId}
                     />
                   ))}
                 </div>
 
-                {totalPages > 1 && (
-                  <nav
-                    aria-label="Paginación de resultados"
-                    className="surface-card mt-5 flex items-center justify-between rounded-xl px-4 py-2.5"
-                  >
-                    <button
-                      type="button"
-                      disabled={page <= 1}
-                      onClick={() => {
-                        setPage((p) => Math.max(1, p - 1));
-                        window.scrollTo({ top: 160, behavior: 'smooth' });
-                      }}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-800 bg-[#070b11] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                      <span>Anterior</span>
-                    </button>
-
-                    <span className="font-mono text-xs text-slate-400 tabular-nums">
-                      Página{' '}
-                      <strong className="text-slate-100">
-                        {page.toLocaleString('es-MX')}
-                      </strong>{' '}
-                      de {totalPages.toLocaleString('es-MX')}
-                    </span>
-
-                    <button
-                      type="button"
-                      disabled={page >= totalPages}
-                      onClick={() => {
-                        setPage((p) => Math.min(totalPages, p + 1));
-                        window.scrollTo({ top: 160, behavior: 'smooth' });
-                      }}
-                      className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-800 bg-[#070b11] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <span>Siguiente</span>
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </nav>
-                )}
+                <PaginationBar
+                  page={page}
+                  totalPages={totalPages}
+                  onPageChange={handlePageChange}
+                />
               </>
             )}
           </div>
@@ -1382,6 +1466,9 @@ export default function App() {
       handleStartPhoneCall,
       handleEndPhoneCall,
       handleSaveCallLog,
+      handlePageChange,
+      handleLocateFromCard,
+      handleRouteFromCard,
       mapEngine,
       recordsById,
       resolvedById,
@@ -1413,13 +1500,12 @@ export default function App() {
       syncedAt,
       handleResync,
       isSyncing,
-      locateRecord,
     ]
   );
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#020307] text-slate-100">
-      <LuminousParticles />
+      <LuminousParticles paused={Boolean(activeCallRecord)} />
 
       {quotaExceeded && (
         <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 shadow-sm">
@@ -1428,8 +1514,8 @@ export default function App() {
       )}
 
       {/* Minimalist Obsidian Neon Top Header */}
-      <header className="sticky top-0 z-40 border-b border-[#39ff14]/20 bg-[#02040a]/82 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-xl">
-        <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 border-b border-[#39ff14]/22 bg-[#02040a]/96 shadow-[0_8px_28px_rgba(0,0,0,0.8)] lg:bg-[#02040a]/86 lg:backdrop-blur-md">
+        <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <a
             href="#buscador"
             className="flex items-center gap-2.5 text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
@@ -1527,19 +1613,16 @@ export default function App() {
                 .getElementById('barra-llamada-activa')
                 ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
             }
-            className="neon-green-glow inline-flex max-w-[85vw] items-center gap-2 rounded-full border border-[#39ff14]/75 bg-[#041209]/95 px-4 py-2.5 text-xs font-bold text-[#e8ff47] backdrop-blur-md"
+            className="neon-green-glow inline-flex max-w-[85vw] items-center gap-2 rounded-full border border-[#39ff14]/80 bg-[#041209] px-4 py-2.5 text-xs font-bold text-[#e8ff47]"
           >
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#39ff14] opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#39ff14]" />
-            </span>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#39ff14] shadow-[0_0_8px_#39ff14]" />
             <PhoneCall className="h-3.5 w-3.5 shrink-0 text-[#39ff14]" />
             <span className="truncate">Ficha: {activeCallRecord.name}</span>
           </button>
         </div>
       )}
 
-      <footer className="relative z-10 border-t border-[#39ff14]/18 bg-[#02040a]/75 py-6 text-xs text-slate-400 backdrop-blur-md">
+      <footer className="relative z-10 border-t border-[#39ff14]/18 bg-[#02040a]/96 py-6 text-xs text-slate-400">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-3">
             <p>

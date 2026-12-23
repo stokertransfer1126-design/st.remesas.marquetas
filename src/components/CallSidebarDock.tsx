@@ -121,6 +121,58 @@ function buildWhatsAppUrl(phone: string, country?: string): string {
   return `https://wa.me/${digits}`;
 }
 
+interface CallTimerProps {
+  callStartedAt: number;
+  recordId: string;
+}
+
+const CallTimer: React.FC<CallTimerProps> = React.memo(({ callStartedAt, recordId }) => {
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000))
+  );
+  const [timerPaused, setTimerPaused] = useState(false);
+
+  useEffect(() => {
+    setElapsedSec(Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000)));
+    setTimerPaused(false);
+  }, [callStartedAt, recordId]);
+
+  useEffect(() => {
+    if (timerPaused) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerPaused]);
+
+  return (
+    <>
+      <span className="inline-flex items-center gap-1 rounded-md border border-[#39ff14]/40 bg-[#39ff14]/10 px-2 py-0.5 font-mono text-xs font-semibold text-[#e8ff47] tabular-nums">
+        <Clock className="h-3 w-3 text-[#39ff14]" />
+        {formatElapsed(elapsedSec)}
+      </span>
+      <button
+        type="button"
+        onClick={() => setTimerPaused((p) => !p)}
+        title={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
+        aria-label={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-[#39ff14]/60 hover:text-white"
+      >
+        {timerPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+      </button>
+      <button
+        type="button"
+        onClick={() => setElapsedSec(0)}
+        title="Reiniciar cronómetro"
+        aria-label="Reiniciar cronómetro"
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-[#39ff14]/60 hover:text-white"
+      >
+        <RotateCcw className="h-3 w-3" />
+      </button>
+    </>
+  );
+});
+
 interface CallSidebarDockProps {
   record: DirectoryRecord;
   resolvedLocation?: ResolvedLocation | null;
@@ -134,7 +186,7 @@ interface CallSidebarDockProps {
   onSaveLog: (recordId: string, log: SavedCallLog) => void;
 }
 
-export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
+export const CallSidebarDock: React.FC<CallSidebarDockProps> = React.memo(({
   record,
   resolvedLocation,
   callStartedAt,
@@ -146,33 +198,50 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
   savedLog,
   onSaveLog,
 }) => {
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [timerPaused, setTimerPaused] = useState(false);
   const [copiedField, setCopiedField] = useState<'phone' | 'address' | null>(null);
   const [outcome, setOutcome] = useState<CallOutcome | undefined>(savedLog?.outcome);
   const [note, setNote] = useState(savedLog?.note || '');
   const [contactName, setContactName] = useState(savedLog?.contactName || '');
+  const [isDirty, setIsDirty] = useState(false);
+
+  const saveTimerRef = React.useRef<number | null>(null);
+  const latestDraftRef = React.useRef({
+    recordId: record.id,
+    outcome: savedLog?.outcome,
+    note: savedLog?.note || '',
+    contactName: savedLog?.contactName || '',
+  });
 
   // Sync local editor fields when switching the active call record
   useEffect(() => {
     setOutcome(savedLog?.outcome);
     setNote(savedLog?.note || '');
     setContactName(savedLog?.contactName || '');
-  }, [record.id, savedLog?.outcome, savedLog?.note, savedLog?.contactName]);
+    setIsDirty(false);
+    latestDraftRef.current = {
+      recordId: record.id,
+      outcome: savedLog?.outcome,
+      note: savedLog?.note || '',
+      contactName: savedLog?.contactName || '',
+    };
+  }, [record.id]);
 
-  // Reset elapsed timer when a new call starts
+  // Flush any pending debounced save on unmount
   useEffect(() => {
-    setElapsedSec(Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000)));
-    setTimerPaused(false);
-  }, [callStartedAt, record.id]);
-
-  useEffect(() => {
-    if (timerPaused) return;
-    const id = window.setInterval(() => {
-      setElapsedSec((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerPaused]);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+        const d = latestDraftRef.current;
+        onSaveLog(d.recordId, {
+          outcome: d.outcome,
+          note: d.note,
+          contactName: d.contactName,
+          updatedAt: Date.now(),
+        });
+      }
+    };
+  }, [onSaveLog]);
 
   const providers = useMemo(() => getRecordProviders(record), [record]);
   const fullAddress = useMemo(() => buildFullAddress(record), [record]);
@@ -181,7 +250,7 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
     const raw = (record.phone || '').trim();
     if (!raw) return '';
     const digits = raw.replace(/\D/g, '');
-    if (!digits) return '';
+    if (digits.length < 7 || digits.length > 15) return '';
     return raw.startsWith('+') ? `tel:+${digits}` : `tel:${digits}`;
   }, [record.phone]);
   const whatsappUrl = record.phone ? buildWhatsAppUrl(record.phone, record.country) : '';
@@ -206,14 +275,53 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
           `${record.name} ${fullAddress}`
         )}`);
 
-  const persistUpdate = (next: Partial<SavedCallLog>) => {
+  const flushSaveNow = (override?: Partial<SavedCallLog>) => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     const merged: SavedCallLog = {
-      outcome: next.outcome !== undefined ? next.outcome : outcome,
-      note: next.note !== undefined ? next.note : note,
-      contactName: next.contactName !== undefined ? next.contactName : contactName,
+      outcome: override?.outcome !== undefined ? override.outcome : latestDraftRef.current.outcome,
+      note: override?.note !== undefined ? override.note : latestDraftRef.current.note,
+      contactName:
+        override?.contactName !== undefined
+          ? override.contactName
+          : latestDraftRef.current.contactName,
       updatedAt: Date.now(),
     };
+    latestDraftRef.current = {
+      recordId: record.id,
+      outcome: merged.outcome,
+      note: merged.note || '',
+      contactName: merged.contactName || '',
+    };
+    setIsDirty(false);
     onSaveLog(record.id, merged);
+  };
+
+  const scheduleDebouncedSave = (next: Partial<SavedCallLog>) => {
+    latestDraftRef.current = {
+      recordId: record.id,
+      outcome: next.outcome !== undefined ? next.outcome : latestDraftRef.current.outcome,
+      note: next.note !== undefined ? next.note : latestDraftRef.current.note,
+      contactName:
+        next.contactName !== undefined ? next.contactName : latestDraftRef.current.contactName,
+    };
+    setIsDirty(true);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const d = latestDraftRef.current;
+      setIsDirty(false);
+      onSaveLog(d.recordId, {
+        outcome: d.outcome,
+        note: d.note,
+        contactName: d.contactName,
+        updatedAt: Date.now(),
+      });
+    }, 450);
   };
 
   const handleCopy = async (kind: 'phone' | 'address', value: string) => {
@@ -231,47 +339,25 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
     <aside
       id="barra-llamada-activa"
       aria-label="Barra lateral de ficha en llamada"
-      className="flex flex-col overflow-hidden rounded-2xl border border-emerald-500/45 bg-[#0a111a] shadow-[0_14px_40px_rgba(0,0,0,0.55),0_0_24px_rgba(16,185,129,0.12)]"
+      className="flex flex-col overflow-hidden rounded-2xl border border-[#39ff14]/45 bg-[#060b14] shadow-[0_14px_40px_rgba(0,0,0,0.65),0_0_24px_-6px_rgba(57,255,20,0.22)]"
     >
       {/* Live Call Status Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/25 bg-gradient-to-r from-emerald-950/75 via-[#0b1521] to-[#0a111a] px-4 py-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#39ff14]/25 bg-gradient-to-r from-[#092012] via-[#07131e] to-[#060b14] px-4 py-3">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="relative flex h-2.5 w-2.5 shrink-0">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#39ff14] shadow-[0_0_10px_#39ff14]" />
           </span>
-          <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-[#e8ff47]">
             En llamada
           </span>
-          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-200 tabular-nums">
-            <Clock className="h-3 w-3" />
-            {formatElapsed(elapsedSec)}
-          </span>
-          <button
-            type="button"
-            onClick={() => setTimerPaused((p) => !p)}
-            title={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
-            aria-label={timerPaused ? 'Reanudar cronómetro' : 'Pausar cronómetro'}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-emerald-400/60 hover:text-white"
-          >
-            {timerPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setElapsedSec(0)}
-            title="Reiniciar cronómetro"
-            aria-label="Reiniciar cronómetro"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-slate-300 hover:border-emerald-400/60 hover:text-white"
-          >
-            <RotateCcw className="h-3 w-3" />
-          </button>
+          <CallTimer callStartedAt={callStartedAt} recordId={record.id} />
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleMapCompressed}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0d1622] px-2.5 text-[11px] font-medium text-teal-300 transition-colors hover:border-teal-400/60 hover:text-teal-200"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-700/80 bg-[#0b1320] px-2.5 text-[11px] font-medium text-[#00f5ff] transition-colors hover:border-[#00f5ff]/60 hover:text-white"
           >
             {isMapCompressed ? (
               <>
@@ -493,12 +579,14 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
               <StickyNote className="h-3.5 w-3.5 text-teal-400" />
               Bitácora rápida de llamada
             </span>
-            {savedLog?.updatedAt && (
+            {isDirty ? (
+              <span className="text-[10px] text-amber-300">Guardando…</span>
+            ) : savedLog?.updatedAt ? (
               <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
                 <CheckCircle2 className="h-3 w-3" />
                 Guardado
               </span>
-            )}
+            ) : null}
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -511,7 +599,7 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
                   onClick={() => {
                     const nextOutcome = active ? undefined : opt.value;
                     setOutcome(nextOutcome);
-                    persistUpdate({ outcome: nextOutcome });
+                    flushSaveNow({ outcome: nextOutcome });
                   }}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     active
@@ -537,10 +625,11 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
                 onChange={(e) => {
                   const val = e.target.value;
                   setContactName(val);
-                  persistUpdate({ contactName: val });
+                  scheduleDebouncedSave({ contactName: val });
                 }}
+                onBlur={() => flushSaveNow()}
                 placeholder="Ej. Sr. Juan Pérez (dueño)"
-                className="w-full rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+                className="w-full rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#39ff14] focus:outline-none"
               />
             </label>
 
@@ -554,10 +643,11 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
                 onChange={(e) => {
                   const val = e.target.value;
                   setNote(val);
-                  persistUpdate({ note: val });
+                  scheduleDebouncedSave({ note: val });
                 }}
+                onBlur={() => flushSaveNow()}
                 placeholder="Horario del dueño, remesadoras que manejan, seguimiento..."
-                className="w-full resize-none rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+                className="w-full resize-none rounded-lg border border-slate-700/80 bg-[#070c13] px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-[#39ff14] focus:outline-none"
               />
             </label>
           </div>
@@ -565,4 +655,4 @@ export const CallSidebarDock: React.FC<CallSidebarDockProps> = ({
       </div>
     </aside>
   );
-};
+});
