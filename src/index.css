@@ -514,89 +514,103 @@
 }
 
 .bic-spark-1 {
-  animation: bic-spark-rise 1.4s ease-out infinite;
+  animation: bic-spark-rise 1.3s ease-out infinite;
 }
 
 .bic-spark-2 {
-  animation: bic-spark-rise 1.7s ease-out 0.55s infinite;
+  animation: bic-spark-rise 1.6s ease-out 0.45s infinite;
 }
 
-/* Luminous Particles Emitting from the Small Test-Tube Opening */
+.bic-spark-3 {
+  animation: bic-spark-rise 1.45s ease-out 0.85s infinite;
+}
+
+/* Luminous Particles Rising Out of the Small Orifice on the Wider Oval Bulb */
 @keyframes tube-particle-emit {
   0% {
-    transform: translate(0px, 0px) scale(0.5);
+    transform: translate(0px, 6px) scale(0.45);
     opacity: 0;
   }
   20% {
-    opacity: 0.95;
+    opacity: 0.98;
   }
   100% {
-    transform: translate(var(--tx, 26px), var(--ty, -12px)) scale(1.15);
+    transform: translate(var(--tx, 8px), var(--ty, -38px)) scale(1.2);
     opacity: 0;
   }
 }
 
 .tube-particle {
   position: absolute;
-  left: 0;
-  top: 50%;
+  left: 50%;
+  bottom: 0;
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  animation: tube-particle-emit 1.9s ease-out infinite;
+  animation: tube-particle-emit 1.85s ease-out infinite;
   will-change: transform, opacity;
 }
 
 .tube-particles-stream.is-boosted .tube-particle {
-  animation-duration: 1.25s;
+  animation-duration: 1.15s;
 }
 
 .tp-1 {
   background: #39ff14;
-  box-shadow: 0 0 8px #39ff14;
-  --tx: 26px;
-  --ty: -12px;
+  box-shadow: 0 0 10px #39ff14;
+  --tx: -10px;
+  --ty: -38px;
   animation-delay: 0s;
 }
 
 .tp-2 {
   background: #00f5ff;
-  box-shadow: 0 0 8px #00f5ff;
-  width: 4px;
-  height: 4px;
-  --tx: 32px;
-  --ty: 4px;
-  animation-delay: 0.35s;
+  box-shadow: 0 0 10px #00f5ff;
+  width: 4.5px;
+  height: 4.5px;
+  --tx: 12px;
+  --ty: -44px;
+  animation-delay: 0.28s;
 }
 
 .tp-3 {
   background: #e8ff47;
-  box-shadow: 0 0 8px #e8ff47;
-  width: 4.5px;
-  height: 4.5px;
-  --tx: 22px;
-  --ty: 13px;
-  animation-delay: 0.72s;
+  box-shadow: 0 0 10px #e8ff47;
+  width: 5px;
+  height: 5px;
+  --tx: 2px;
+  --ty: -48px;
+  animation-delay: 0.58s;
 }
 
 .tp-4 {
   background: #e879f9;
-  box-shadow: 0 0 8px #e879f9;
-  width: 3.5px;
-  height: 3.5px;
-  --tx: 30px;
-  --ty: -6px;
-  animation-delay: 1.1s;
+  box-shadow: 0 0 10px #e879f9;
+  width: 4px;
+  height: 4px;
+  --tx: -16px;
+  --ty: -32px;
+  animation-delay: 0.9s;
 }
 
 .tp-5 {
   background: #39ff14;
   box-shadow: 0 0 10px #39ff14;
+  width: 4px;
+  height: 4px;
+  --tx: 18px;
+  --ty: -34px;
+  animation-delay: 1.2s;
+}
+
+.tp-6 {
+  background: #ffffff;
+  box-shadow: 0 0 12px #39ff14;
   width: 3.5px;
   height: 3.5px;
-  --tx: 24px;
-  --ty: 8px;
-  animation-delay: 1.48s;
+  --tx: -4px;
+  --ty: -52px;
+  animation-delay: 1.5s;
 }
 
 @media (max-width: 1024px), (hover: none) {

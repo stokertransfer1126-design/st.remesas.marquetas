@@ -6,8 +6,8 @@ interface BicNeonLighterProps {
 }
 
 /**
- * Iconic BIC-style pocket lighter in obsidian & neon chrome with animated neon flame.
- * Uses pure SVG + GPU-composited CSS transforms (zero layout/paint jank on mobile).
+ * Iconic BIC-style pocket lighter in obsidian & neon chrome with a TALL, dramatic
+ * multi-layer animated neon flame (GPU-composited SVG + CSS transforms).
  */
 export const BicNeonLighter: React.FC<BicNeonLighterProps> = React.memo(
   ({ active = false, onSpark }) => {
@@ -15,54 +15,72 @@ export const BicNeonLighter: React.FC<BicNeonLighterProps> = React.memo(
       <button
         type="button"
         onClick={onSpark}
-        title={active ? 'Llama neón encendida · Toca para avivar' : 'Encender llama neón BIC'}
-        aria-label="Encendedor BIC con llama neón"
-        className="group relative flex shrink-0 flex-col items-center justify-end focus:outline-none select-none"
+        title={active ? 'Llama neón alta encendida · Toca para avivar' : 'Encender llama neón BIC'}
+        aria-label="Encendedor BIC con llama neón alta"
+        className="group relative flex shrink-0 flex-col items-center justify-end focus:outline-none select-none pt-1"
       >
-        {/* Animated Multi-Layer Neon Flame */}
+        {/* Tall Multi-Layer Neon Flame */}
         <div
-          className={`bic-flame-wrap pointer-events-none relative -mb-1.5 flex items-end justify-center transition-transform duration-200 ${
-            active ? 'scale-115' : 'scale-95 group-hover:scale-110'
+          className={`bic-flame-wrap pointer-events-none relative -mb-2 flex items-end justify-center transition-transform duration-200 ${
+            active ? 'scale-115' : 'scale-100 group-hover:scale-112'
           }`}
           aria-hidden="true"
         >
-          {/* Outer neon glow halo */}
+          {/* Tall luminous outer aura */}
           <span
-            className={`absolute bottom-0 h-8 w-8 rounded-full blur-md transition-opacity duration-200 ${
+            className={`absolute bottom-1 h-16 w-11 rounded-full blur-lg transition-opacity duration-200 sm:h-20 sm:w-12 ${
               active
-                ? 'bg-[#39ff14]/55 opacity-100'
-                : 'bg-[#00f5ff]/40 opacity-75 group-hover:opacity-100'
+                ? 'bg-[#39ff14]/65 opacity-100'
+                : 'bg-[#39ff14]/45 opacity-85 group-hover:opacity-100'
             }`}
           />
+          <span
+            className="absolute bottom-0 h-8 w-8 rounded-full bg-[#00f5ff]/55 blur-md"
+          />
           <svg
-            viewBox="0 0 36 48"
-            className="bic-flame-svg relative h-9 w-7 overflow-visible"
+            viewBox="0 0 44 84"
+            className="bic-flame-svg relative h-16 w-9 overflow-visible sm:h-20 sm:w-11"
           >
             <defs>
               <linearGradient id="bicFlameOuter" x1="0" y1="1" x2="0" y2="0">
                 <stop offset="0%" stopColor="#00f5ff" />
-                <stop offset="48%" stopColor="#39ff14" />
-                <stop offset="100%" stopColor="#e8ff47" />
+                <stop offset="35%" stopColor="#39ff14" />
+                <stop offset="75%" stopColor="#b8ff2c" />
+                <stop offset="100%" stopColor="#f4ff8a" />
+              </linearGradient>
+              <linearGradient id="bicFlameMid" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stopColor="#00f5ff" />
+                <stop offset="55%" stopColor="#52ff2a" />
+                <stop offset="100%" stopColor="#ffffff" />
               </linearGradient>
               <linearGradient id="bicFlameCore" x1="0" y1="1" x2="0" y2="0">
                 <stop offset="0%" stopColor="#38bdf8" />
-                <stop offset="55%" stopColor="#ffffff" />
+                <stop offset="50%" stopColor="#ffffff" />
                 <stop offset="100%" stopColor="#f7ff8c" />
               </linearGradient>
             </defs>
-            {/* Outer teardrop flame */}
+
+            {/* Tall outer neon teardrop flame */}
             <path
-              d="M18 3 C25 14, 30 24, 27 34 C25 41, 22 45, 18 45 C14 45, 11 41, 9 34 C6 24, 11 14, 18 3 Z"
+              d="M22 2 C31 19, 39 40, 35 61 C32 74, 27 81, 22 81 C17 81, 12 74, 9 61 C5 40, 13 19, 22 2 Z"
               fill="url(#bicFlameOuter)"
             />
-            {/* Bright white/cyan inner core */}
+            {/* Mid intense green-white tongue */}
             <path
-              d="M18 17 C22 24, 24 31, 22 37 C21 41, 19.5 43, 18 43 C16.5 43, 15 41, 14 37 C12 31, 14 24, 18 17 Z"
+              d="M22 18 C28 32, 32 48, 29 64 C27 74, 24.5 79, 22 79 C19.5 79, 17 74, 15 64 C12 48, 16 32, 22 18 Z"
+              fill="url(#bicFlameMid)"
+              opacity="0.92"
+            />
+            {/* Bright white/electric-blue inner core */}
+            <path
+              d="M22 38 C26 48, 28 58, 26 69 C25 75, 23.5 78, 22 78 C20.5 78, 19 75, 18 69 C16 58, 18 48, 22 38 Z"
               fill="url(#bicFlameCore)"
             />
-            {/* Tiny rising sparks */}
-            <circle cx="13" cy="8" r="1.4" fill="#e8ff47" className="bic-spark-1" />
-            <circle cx="24" cy="11" r="1.1" fill="#00f5ff" className="bic-spark-2" />
+
+            {/* Rising luminous sparks */}
+            <circle cx="15" cy="14" r="1.7" fill="#e8ff47" className="bic-spark-1" />
+            <circle cx="30" cy="18" r="1.4" fill="#00f5ff" className="bic-spark-2" />
+            <circle cx="22" cy="6" r="1.3" fill="#ffffff" className="bic-spark-3" />
           </svg>
         </div>
 
@@ -154,7 +172,7 @@ export const BicNeonLighter: React.FC<BicNeonLighterProps> = React.memo(
             opacity="0.28"
           />
 
-          {/* Dark oval badge with crisp BIC-style mark */}
+          {/* Dark oval badge with crisp BIC mark */}
           <rect
             x="12"
             y="43"
@@ -200,31 +218,86 @@ interface TestTubeMouthParticlesProps {
 }
 
 /**
- * Small rounded opening on the right end of the horizontal glass test tube
- * emitting luminous neon particles smoothly via GPU-only CSS animations.
+ * Wider oval glass bulb on one end of the horizontal test tube with a small
+ * circular orifice directly on the oval bulb emitting luminous neon particles.
  */
 export const TestTubeMouthParticles: React.FC<TestTubeMouthParticlesProps> =
   React.memo(({ active = false }) => {
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none relative hidden sm:flex h-11 w-9 shrink-0 items-center justify-start"
+        className="pointer-events-none relative -ml-3 flex h-[64px] w-[62px] shrink-0 items-center justify-start sm:h-[72px] sm:w-[74px]"
       >
-        {/* Narrowed borosilicate glass neck & rim */}
-        <div className="relative flex h-6 w-3.5 items-center justify-end rounded-r-full border-y border-r border-[#00f5ff]/55 bg-gradient-to-r from-[#04111d]/90 to-[#00f5ff]/15 shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_0_12px_rgba(0,245,255,0.4)]">
-          {/* Small glowing aperture */}
-          <span
-            className={`h-3.5 w-1 rounded-full transition-all duration-200 ${
-              active
-                ? 'bg-[#e8ff47] shadow-[0_0_10px_#39ff14,0_0_16px_#00f5ff]'
-                : 'bg-[#39ff14]/80 shadow-[0_0_8px_#39ff14]'
-            }`}
-          />
-        </div>
+        {/* Wider Oval Borosilicate Glass Bulb SVG */}
+        <svg
+          viewBox="0 0 84 76"
+          className="h-full w-full overflow-visible drop-shadow-[0_0_16px_rgba(0,245,255,0.35)]"
+        >
+          <defs>
+            <radialGradient id="ovalBulbGlass" cx="42%" cy="32%" r="65%">
+              <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
+              <stop offset="45%" stopColor="rgba(8,24,38,0.88)" />
+              <stop offset="82%" stopColor="rgba(4,16,24,0.96)" />
+              <stop offset="100%" stopColor="rgba(57,255,20,0.32)" />
+            </radialGradient>
+            <linearGradient id="ovalBulbVapor" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#39ff14" stopOpacity="0.65" />
+              <stop offset="55%" stopColor="#00f5ff" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#00f5ff" stopOpacity="0" />
+            </linearGradient>
+          </defs>
 
-        {/* Emitted luminous particles drifting out of the small opening */}
+          {/* Oval wider bulb connected seamlessly to the horizontal test tube */}
+          <ellipse
+            cx="42"
+            cy="38"
+            rx="34"
+            ry="29"
+            fill="url(#ovalBulbGlass)"
+            stroke={active ? '#39ff14' : '#00f5ff'}
+            strokeOpacity={active ? '0.88' : '0.6'}
+            strokeWidth="1.8"
+          />
+
+          {/* Glowing neon vapor/liquid pool inside lower half of oval bulb */}
+          <path
+            d="M14 44 Q42 54 70 44 C66 59 54 66 42 66 C30 66 18 59 14 44 Z"
+            fill="url(#ovalBulbVapor)"
+          />
+
+          {/* Curved borosilicate glass highlight along upper dome */}
+          <path
+            d="M22 20 Q40 12 58 20"
+            fill="none"
+            stroke="#ffffff"
+            strokeOpacity="0.45"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+          />
+
+          {/* Small circular orifice directly on top-center of the oval bulb */}
+          <ellipse
+            cx="44"
+            cy="10.5"
+            rx="6.2"
+            ry="3.2"
+            fill="#020612"
+            stroke={active ? '#e8ff47' : '#39ff14'}
+            strokeWidth="1.6"
+          />
+          <ellipse
+            cx="44"
+            cy="10.5"
+            rx="3.2"
+            ry="1.5"
+            fill={active ? '#e8ff47' : '#39ff14'}
+            opacity="0.85"
+          />
+        </svg>
+
+        {/* Luminous neon particles rising & drifting out of the small orifice on the oval bulb */}
         <div
-          className={`tube-particles-stream relative h-11 w-7 overflow-visible ${
+          className={`tube-particles-stream absolute left-[52%] top-[10%] h-12 w-12 -translate-x-1/2 -translate-y-full overflow-visible ${
             active ? 'is-boosted' : ''
           }`}
         >
@@ -233,6 +306,7 @@ export const TestTubeMouthParticles: React.FC<TestTubeMouthParticlesProps> =
           <span className="tube-particle tp-3" />
           <span className="tube-particle tp-4" />
           <span className="tube-particle tp-5" />
+          <span className="tube-particle tp-6" />
         </div>
       </div>
     );
