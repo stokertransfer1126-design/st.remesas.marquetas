@@ -346,7 +346,12 @@ export const BusinessCard: React.FC<BusinessCardProps> = React.memo(({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hasOwner && safeTelHref && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-[#39ff14]/50 bg-[#39ff14]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#e8ff47]">
+              ★ Completa
+            </span>
+          )}
           {distanceMeters !== null ? (
             <span className="font-mono text-xs text-teal-300 tabular-nums">
               {formatDistance(distanceMeters)}

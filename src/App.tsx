@@ -71,6 +71,7 @@ const INITIAL_FILTERS: SearchFilters = {
   origin: 'all',
   gpsOnly: false,
   ownersOnly: false,
+  phoneOnly: false,
   includeCommercial: false,
   bounds: null,
   near: null,
@@ -89,13 +90,14 @@ const EMPTY_STATS: DirectoryStats = {
   totalAll: 0,
   totalPriority: 0,
   totalWithGps: 0,
+  totalWithPhone: 0,
   totalEnriched: 0,
   totalVercel: 0,
   totalDriveExclusive: 0,
   totalGithubExclusive: 0,
-  sourcesIntegrated: 55,
-  rawRowsScanned: 812465,
-  shardCount: 93,
+  sourcesIntegrated: 105,
+  rawRowsScanned: 2500000,
+  shardCount: 119,
   generatedAt: '',
   totalWithOwner: 0,
   totalCommercialAvailable: 0,
@@ -125,6 +127,7 @@ function getInitialFiltersFromUrl(): SearchFilters {
   const rawSort = params.get('sort');
   const rawGps = params.get('gps');
   const rawOwners = params.get('owners');
+  const rawPhone = params.get('phone');
   const rawCommercial = params.get('commercial');
 
   return {
@@ -148,6 +151,7 @@ function getInitialFiltersFromUrl(): SearchFilters {
         : 'all',
     gpsOnly: rawGps === '1' || rawGps === 'true',
     ownersOnly: rawOwners === '1' || rawOwners === 'true',
+    phoneOnly: rawPhone === '1' || rawPhone === 'true',
     includeCommercial:
       rawCommercial === '1' ||
       rawCommercial === 'true' ||
@@ -307,6 +311,7 @@ export default function App() {
     if (filters.origin && filters.origin !== 'all') params.set('origin', filters.origin);
     if (filters.gpsOnly) params.set('gps', '1');
     if (filters.ownersOnly) params.set('owners', '1');
+    if (filters.phoneOnly) params.set('phone', '1');
     if (filters.includeCommercial) params.set('commercial', '1');
     if (filters.sort !== 'priority') params.set('sort', filters.sort);
     if (page > 1) params.set('page', String(page));
@@ -1011,7 +1016,7 @@ export default function App() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex lg:flex-wrap lg:items-stretch lg:gap-2.5 tabular-nums">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-stretch lg:gap-2 tabular-nums">
             <div className="kpi-tile rounded-xl px-3 py-2">
               <span className="block font-mono text-sm font-bold text-white sm:text-base">
                 {totalAll.toLocaleString('es-MX')}
@@ -1025,8 +1030,8 @@ export default function App() {
               onClick={() => handleFiltersChange({ ownersOnly: !filters.ownersOnly })}
               className={`kpi-tile rounded-xl px-3 py-2 text-left transition-colors ${
                 filters.ownersOnly
-                  ? 'border-[#39ff14]/75 bg-[#091c0e]'
-                  : 'border-[#39ff14]/25 hover:border-[#39ff14]/55'
+                  ? 'border-[#39ff14]/85 bg-[#091e10]'
+                  : 'border-[#39ff14]/25 hover:border-[#39ff14]/60'
               }`}
               title="Filtrar comercios con propietario verificado"
             >
@@ -1036,12 +1041,52 @@ export default function App() {
                   🤑💵
                 </span>
               </span>
-              <span className="text-[10px] font-medium uppercase tracking-wide text-lime-200/80">
-                Propietarios
+              <span className="text-[10px] font-medium uppercase tracking-wide text-lime-200/85">
+                {filters.ownersOnly ? '✓ Propietarios' : 'Propietarios'}
               </span>
             </button>
-            <div className="kpi-tile rounded-xl border-emerald-500/20 px-3 py-2">
-              <span className="block font-mono text-sm font-bold text-emerald-300 sm:text-base">
+            <button
+              type="button"
+              onClick={() => handleFiltersChange({ phoneOnly: !filters.phoneOnly })}
+              className={`kpi-tile rounded-xl px-3 py-2 text-left transition-colors ${
+                filters.phoneOnly
+                  ? 'border-[#39ff14]/85 bg-[#081c14]'
+                  : 'border-emerald-500/25 hover:border-[#39ff14]/55'
+              }`}
+              title="Filtrar solo negocios con número telefónico listo para llamar"
+            >
+              <span className="block font-mono text-sm font-bold text-[#39ff14] sm:text-base">
+                {(stats.totalWithPhone || 0).toLocaleString('es-MX')}
+              </span>
+              <span className="text-[10px] font-medium uppercase tracking-wide text-emerald-200/85">
+                {filters.phoneOnly ? '✓ Con teléfono' : 'Con teléfono'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const bothActive = Boolean(filters.ownersOnly && filters.phoneOnly);
+                handleFiltersChange({
+                  ownersOnly: !bothActive,
+                  phoneOnly: !bothActive,
+                });
+              }}
+              className={`kpi-tile rounded-xl px-3 py-2 text-left transition-colors ${
+                filters.ownersOnly && filters.phoneOnly
+                  ? 'border-[#e8ff47]/90 bg-[#142008]'
+                  : 'border-amber-400/25 hover:border-[#e8ff47]/65'
+              }`}
+              title="Ver fichas completas con Propietario + Teléfono listos para marcar"
+            >
+              <span className="block font-mono text-sm font-bold text-[#e8ff47] sm:text-base">
+                ★ Prop + Tel
+              </span>
+              <span className="text-[10px] font-medium uppercase tracking-wide text-amber-200/85">
+                {filters.ownersOnly && filters.phoneOnly ? '✓ Activo' : 'Fichas oro'}
+              </span>
+            </button>
+            <div className="kpi-tile rounded-xl border-teal-500/20 px-3 py-2">
+              <span className="block font-mono text-sm font-bold text-teal-300 sm:text-base">
                 {stats.totalWithGps.toLocaleString('es-MX')}
               </span>
               <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
@@ -1049,12 +1094,12 @@ export default function App() {
               </span>
             </div>
             {totalConsolidatedUniverse > totalAll && (
-              <div className="kpi-tile rounded-xl border-cyan-500/20 px-3 py-2">
+              <div className="kpi-tile rounded-xl border-cyan-500/30 px-3 py-2">
                 <span className="block font-mono text-sm font-bold text-[#00f5ff] sm:text-base">
                   {totalConsolidatedUniverse.toLocaleString('es-MX')}
                 </span>
-                <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
-                  Universo total
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-cyan-200/90">
+                  {totalConsolidatedUniverse >= 1_000_000 ? 'Meta 1M ✓' : 'Universo total'}
                 </span>
               </div>
             )}
@@ -1546,7 +1591,7 @@ export default function App() {
                 ? `${totalAll.toLocaleString('es-MX')} · ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
                 : totalAll > 0
                   ? `${totalAll.toLocaleString('es-MX')} activos`
-                  : 'Base Maestra v10'}
+                  : 'Base Maestra v11'}
             </span>
           </a>
 
@@ -1631,7 +1676,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-3">
             <p>
               <strong className="font-semibold text-white">
-                ST Remesas · Base Maestra Ultra v10 (+1M)
+                ST Remesas · Base Maestra Ultra v11 (+1.13M)
               </strong>{' '}
               · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
               consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}

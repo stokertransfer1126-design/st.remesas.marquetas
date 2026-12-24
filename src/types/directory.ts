@@ -108,6 +108,7 @@ export interface SearchFilters {
   origin?: 'all' | RecordOrigin;
   gpsOnly?: boolean;
   ownersOnly?: boolean;
+  phoneOnly?: boolean;
   includeCommercial?: boolean;
   bounds?: MapBoundsFilter | null;
   near?: ProximityFilter | null;
@@ -133,6 +134,7 @@ export interface DirectoryStats {
   totalAll: number;
   totalPriority: number;
   totalWithGps: number;
+  totalWithPhone?: number;
   totalEnriched: number;
   totalVercel: number;
   totalDriveExclusive: number;

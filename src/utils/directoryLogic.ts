@@ -423,6 +423,7 @@ export function filterAndSortIndexedRecords(
   const targetOrigin = filters.origin || 'all';
   const gpsOnly = Boolean(filters.gpsOnly);
   const ownersOnly = Boolean(filters.ownersOnly);
+  const phoneOnly = Boolean(filters.phoneOnly);
   const includeCommercial = Boolean(
     filters.includeCommercial || targetOrigin === 'commercial'
   );
@@ -467,6 +468,10 @@ export function filterAndSortIndexedRecords(
     }
 
     if (ownersOnly && !item.hasOwner) {
+      continue;
+    }
+
+    if (phoneOnly && item.phoneBlob.length < 7) {
       continue;
     }
 

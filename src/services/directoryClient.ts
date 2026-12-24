@@ -462,6 +462,7 @@ function computeFacetsAndStats(
 
   let totalPriority = 0;
   let totalWithGps = 0;
+  let totalWithPhone = 0;
   let totalWithOwner = 0;
   let totalEnriched = 0;
   let totalVercel = 0;
@@ -471,6 +472,7 @@ function computeFacetsAndStats(
   for (const item of store.indexed) {
     if (priorityCodes.has(item.normalizedState)) totalPriority += 1;
     if (item.hasGps) totalWithGps += 1;
+    if (item.phoneBlob.length >= 7) totalWithPhone += 1;
     if (item.hasOwner) totalWithOwner += 1;
 
     const origin = item.normalizedOrigin;
@@ -542,6 +544,7 @@ function computeFacetsAndStats(
     totalAll: store.indexed.length,
     totalPriority,
     totalWithGps,
+    totalWithPhone,
     totalEnriched,
     totalVercel,
     totalDriveExclusive,
