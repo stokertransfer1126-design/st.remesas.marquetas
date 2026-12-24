@@ -1346,7 +1346,11 @@ export default function App() {
                       onClick={() => handleFiltersChange({ includeCommercial: true })}
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cyan-500/20 px-4 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
                     >
-                      <span>Buscar también en Base Comercial (+403k)</span>
+                      <span>
+                        Buscar también en Base Comercial (+
+                        {Math.floor((stats.totalCommercialAvailable || 0) / 1000).toLocaleString('es-MX')}
+                        k)
+                      </span>
                     </button>
                   )}
                   <button
@@ -1542,7 +1546,7 @@ export default function App() {
                 ? `${totalAll.toLocaleString('es-MX')} · ${staticHydration.shardsLoaded}/${staticHydration.shardsTotal}`
                 : totalAll > 0
                   ? `${totalAll.toLocaleString('es-MX')} activos`
-                  : 'Base Maestra v9'}
+                  : 'Base Maestra v10'}
             </span>
           </a>
 
@@ -1627,7 +1631,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-3">
             <p>
               <strong className="font-semibold text-white">
-                ST Remesas · Base Maestra Ultra v9
+                ST Remesas · Base Maestra Ultra v10 (+1M)
               </strong>{' '}
               · {totalConsolidatedUniverse.toLocaleString('es-MX')} registros únicos
               consolidados ({(stats.totalWithOwner || 0).toLocaleString('es-MX')}{' '}
