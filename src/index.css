@@ -435,6 +435,170 @@
   filter: invert(0.9) !important;
 }
 
+/* Horizontal Borosilicate Glass Test-Tube Search Shell */
+.test-tube-shell {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(10, 22, 34, 0.94) 18%, rgba(3, 8, 16, 0.98) 82%, rgba(57, 255, 20, 0.14) 100%);
+  border: 1.5px solid rgba(0, 245, 255, 0.36);
+  box-shadow:
+    inset 0 2px 5px rgba(255, 255, 255, 0.16),
+    inset 0 -3px 10px rgba(57, 255, 20, 0.18),
+    0 0 26px -10px rgba(57, 255, 20, 0.45),
+    0 18px 40px -22px rgba(0, 0, 0, 0.96);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.test-tube-shell::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 22px;
+  right: 22px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.45) 0%,
+    rgba(0, 245, 255, 0.32) 45%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  pointer-events: none;
+}
+
+.test-tube-shell:focus-within,
+.test-tube-shell.is-ignited {
+  border-color: rgba(57, 255, 20, 0.85);
+  box-shadow:
+    inset 0 2px 6px rgba(255, 255, 255, 0.22),
+    inset 0 -4px 14px rgba(57, 255, 20, 0.34),
+    0 0 0 3px rgba(57, 255, 20, 0.16),
+    0 0 34px -6px rgba(57, 255, 20, 0.7),
+    0 18px 44px -22px rgba(0, 0, 0, 0.98);
+}
+
+/* BIC Neon Flame GPU-only animations */
+@keyframes bic-flame-dance {
+  0%, 100% {
+    transform: scaleY(1) scaleX(1) skewX(0deg);
+  }
+  25% {
+    transform: scaleY(1.09) scaleX(0.95) skewX(-3deg);
+  }
+  50% {
+    transform: scaleY(0.94) scaleX(1.05) skewX(2.5deg);
+  }
+  75% {
+    transform: scaleY(1.07) scaleX(0.97) skewX(-2deg);
+  }
+}
+
+@keyframes bic-spark-rise {
+  0% {
+    transform: translateY(4px) scale(0.7);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-10px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.bic-flame-svg {
+  transform-origin: 50% 92%;
+  animation: bic-flame-dance 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.bic-spark-1 {
+  animation: bic-spark-rise 1.4s ease-out infinite;
+}
+
+.bic-spark-2 {
+  animation: bic-spark-rise 1.7s ease-out 0.55s infinite;
+}
+
+/* Luminous Particles Emitting from the Small Test-Tube Opening */
+@keyframes tube-particle-emit {
+  0% {
+    transform: translate(0px, 0px) scale(0.5);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(var(--tx, 26px), var(--ty, -12px)) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.tube-particle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  animation: tube-particle-emit 1.9s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.tube-particles-stream.is-boosted .tube-particle {
+  animation-duration: 1.25s;
+}
+
+.tp-1 {
+  background: #39ff14;
+  box-shadow: 0 0 8px #39ff14;
+  --tx: 26px;
+  --ty: -12px;
+  animation-delay: 0s;
+}
+
+.tp-2 {
+  background: #00f5ff;
+  box-shadow: 0 0 8px #00f5ff;
+  width: 4px;
+  height: 4px;
+  --tx: 32px;
+  --ty: 4px;
+  animation-delay: 0.35s;
+}
+
+.tp-3 {
+  background: #e8ff47;
+  box-shadow: 0 0 8px #e8ff47;
+  width: 4.5px;
+  height: 4.5px;
+  --tx: 22px;
+  --ty: 13px;
+  animation-delay: 0.72s;
+}
+
+.tp-4 {
+  background: #e879f9;
+  box-shadow: 0 0 8px #e879f9;
+  width: 3.5px;
+  height: 3.5px;
+  --tx: 30px;
+  --ty: -6px;
+  animation-delay: 1.1s;
+}
+
+.tp-5 {
+  background: #39ff14;
+  box-shadow: 0 0 10px #39ff14;
+  width: 3.5px;
+  height: 3.5px;
+  --tx: 24px;
+  --ty: 8px;
+  animation-delay: 1.48s;
+}
+
 @media (max-width: 1024px), (hover: none) {
   .map-glass-dock,
   .st-cluster-pill,
@@ -447,5 +611,11 @@
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+  .bic-flame-svg,
+  .bic-spark-1,
+  .bic-spark-2,
+  .tube-particle {
+    animation: none;
   }
 }

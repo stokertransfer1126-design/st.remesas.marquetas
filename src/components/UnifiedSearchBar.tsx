@@ -22,6 +22,10 @@ import {
   useAutocompleteSuggestions,
   type PlaceSuggestionItem,
 } from '../hooks/useAutocompleteSuggestions';
+import {
+  BicNeonLighter,
+  TestTubeMouthParticles,
+} from './NeonLabSearchRig';
 import { searchCities } from '../services/directoryClient';
 import type {
   DirectoryFacets,
@@ -206,6 +210,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   const [showConnectors, setShowConnectors] = useState(false);
   const [copiedMcp, setCopiedMcp] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [flameBoost, setFlameBoost] = useState(false);
   const [citySuggestions, setCitySuggestions] = useState<TopCityEntry[]>([]);
   const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(() => {
     try {
@@ -218,6 +223,32 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
   });
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const flameTimerRef = useRef<number | null>(null);
+
+  const handleSparkLighter = useCallback(() => {
+    setFlameBoost(true);
+    if (flameTimerRef.current !== null) {
+      window.clearTimeout(flameTimerRef.current);
+    }
+    flameTimerRef.current = window.setTimeout(() => {
+      flameTimerRef.current = null;
+      setFlameBoost(false);
+    }, 1800);
+    if (draftQuery.trim()) {
+      onFiltersChange({ query: draftQuery });
+      setDropdownOpen(false);
+    } else {
+      inputRef.current?.focus();
+    }
+  }, [draftQuery, onFiltersChange]);
+
+  useEffect(() => {
+    return () => {
+      if (flameTimerRef.current !== null) {
+        window.clearTimeout(flameTimerRef.current);
+      }
+    };
+  }, []);
 
   // Keep draftQuery synced when external filter resets/changes occur
   useEffect(() => {
@@ -515,6 +546,7 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     (filters.origin && filters.origin !== 'all') ||
     Boolean(filters.gpsOnly) ||
     Boolean(filters.ownersOnly) ||
+    Boolean(filters.phoneOnly) ||
     Boolean(filters.includeCommercial) ||
     Boolean(filters.bounds) ||
     Boolean(filters.near) ||
@@ -551,111 +583,123 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
     ? totalAll
     : totalAll + totalCommercialAvailable;
 
+  const isLabIgnited = flameBoost || dropdownOpen || Boolean(draftQuery.trim());
+
   return (
     <section
       id="buscador"
-      aria-label="Buscador minimalista ST Remesas Ultra v7"
+      aria-label="Buscador minimalista ST Remesas Ultra v11"
       className="space-y-2.5"
     >
-      {/* Row 1: Minimalist Command Bar */}
+      {/* Row 1: BIC Neon Lighter + Horizontal Glass Test-Tube Search Bar + Emitted Particles */}
       <div ref={containerRef} className="relative">
-        <div className="command-bar-shell flex flex-col rounded-2xl sm:flex-row sm:items-center">
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <label htmlFor="st-unified-search" className="sr-only">
-              Buscar comercio, propietario, ciudad, código postal, teléfono o remesadora
-            </label>
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none ml-4 h-4 w-4 shrink-0 text-teal-400"
-            />
-            <input
-              ref={inputRef}
-              id="st-unified-search"
-              type="text"
-              role="searchbox"
-              inputMode="search"
-              autoComplete="off"
-              value={draftQuery}
-              onFocus={() => setDropdownOpen(true)}
-              onChange={(e) => {
-                setDraftQuery(e.target.value);
-                setDropdownOpen(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setDropdownOpen(false);
-                  inputRef.current?.blur();
-                } else if (e.key === 'ArrowDown' && navigableItems.length > 0) {
-                  e.preventDefault();
-                  setDropdownOpen(true);
-                  setActiveSuggestionIdx((prev) =>
-                    prev + 1 >= navigableItems.length ? 0 : prev + 1
-                  );
-                } else if (e.key === 'ArrowUp' && navigableItems.length > 0) {
-                  e.preventDefault();
-                  setActiveSuggestionIdx((prev) =>
-                    prev <= 0 ? navigableItems.length - 1 : prev - 1
-                  );
-                } else if (e.key === 'Enter') {
-                  if (
-                    dropdownOpen &&
-                    activeSuggestionIdx >= 0 &&
-                    activeSuggestionIdx < navigableItems.length
-                  ) {
-                    e.preventDefault();
-                    const chosen = navigableItems[activeSuggestionIdx];
-                    if (chosen.type === 'recent') handleApplyRecentEntry(chosen.item);
-                    else if (chosen.type === 'city')
-                      handleSelectCitySuggestion(chosen.item);
-                    else handleSelectRecordWithHistory(chosen.item);
-                    return;
-                  }
-                  onFiltersChange({ query: draftQuery });
-                  handleCommitTypedQuery();
-                  setDropdownOpen(false);
-                }
-              }}
-              placeholder="Busca negocio, propietario, ciudad, teléfono, CP o remesadora…"
-              className="h-12 w-full bg-transparent pl-3 pr-16 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
-            />
+        <div className="flex items-end gap-2 sm:items-center sm:gap-2.5">
+          {/* Interactive BIC Lighter with Neon Flame */}
+          <BicNeonLighter active={isLabIgnited} onSpark={handleSparkLighter} />
 
-            <div className="absolute right-2.5 flex items-center gap-1.5">
-              {draftQuery ? (
+          {/* Horizontal Rounded Borosilicate Test-Tube Command Bar */}
+          <div className="flex min-w-0 flex-1 items-center">
+            <div
+              className={`test-tube-shell flex min-w-0 flex-1 flex-col rounded-[26px] sm:flex-row sm:items-center sm:rounded-full ${
+                isLabIgnited ? 'is-ignited' : ''
+              }`}
+            >
+              <div className="relative flex min-w-0 flex-1 items-center">
+                <label htmlFor="st-unified-search" className="sr-only">
+                  Buscar comercio, propietario, ciudad, código postal, teléfono o remesadora
+                </label>
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none ml-4 h-4 w-4 shrink-0 text-[#39ff14]"
+                />
+                <input
+                  ref={inputRef}
+                  id="st-unified-search"
+                  type="text"
+                  role="searchbox"
+                  inputMode="search"
+                  autoComplete="off"
+                  value={draftQuery}
+                  onFocus={() => setDropdownOpen(true)}
+                  onChange={(e) => {
+                    setDraftQuery(e.target.value);
+                    setDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setDropdownOpen(false);
+                      inputRef.current?.blur();
+                    } else if (e.key === 'ArrowDown' && navigableItems.length > 0) {
+                      e.preventDefault();
+                      setDropdownOpen(true);
+                      setActiveSuggestionIdx((prev) =>
+                        prev + 1 >= navigableItems.length ? 0 : prev + 1
+                      );
+                    } else if (e.key === 'ArrowUp' && navigableItems.length > 0) {
+                      e.preventDefault();
+                      setActiveSuggestionIdx((prev) =>
+                        prev <= 0 ? navigableItems.length - 1 : prev - 1
+                      );
+                    } else if (e.key === 'Enter') {
+                      if (
+                        dropdownOpen &&
+                        activeSuggestionIdx >= 0 &&
+                        activeSuggestionIdx < navigableItems.length
+                      ) {
+                        e.preventDefault();
+                        const chosen = navigableItems[activeSuggestionIdx];
+                        if (chosen.type === 'recent') handleApplyRecentEntry(chosen.item);
+                        else if (chosen.type === 'city')
+                          handleSelectCitySuggestion(chosen.item);
+                        else handleSelectRecordWithHistory(chosen.item);
+                        return;
+                      }
+                      onFiltersChange({ query: draftQuery });
+                      handleCommitTypedQuery();
+                      setDropdownOpen(false);
+                    }
+                  }}
+                  placeholder="Busca negocio, propietario, ciudad, teléfono, CP o remesadora…"
+                  className="h-12 w-full bg-transparent pl-3 pr-14 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+
+                <div className="absolute right-2.5 flex items-center gap-1.5">
+                  {draftQuery ? (
+                    <button
+                      type="button"
+                      aria-label="Limpiar texto"
+                      onClick={() => {
+                        setDraftQuery('');
+                        onFiltersChange({ query: '' });
+                        setHasPlaceItems(false);
+                        inputRef.current?.focus();
+                      }}
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <kbd className="hidden md:inline-flex items-center rounded-full border border-slate-800 bg-slate-900/90 px-2 py-0.5 font-mono text-[10px] text-slate-500">
+                      ⌘K
+                    </kbd>
+                  )}
+                </div>
+              </div>
+
+              {/* Integrated Fast Action Segment */}
+              <div className="flex flex-wrap items-center justify-end gap-1 border-t border-slate-800/70 px-2.5 py-1.5 sm:border-l sm:border-t-0 sm:py-0 sm:pr-2.5">
                 <button
                   type="button"
-                  aria-label="Limpiar texto"
                   onClick={() => {
-                    setDraftQuery('');
-                    onFiltersChange({ query: '' });
-                    setHasPlaceItems(false);
-                    inputRef.current?.focus();
+                    onFiltersChange({ query: draftQuery });
+                    handleCommitTypedQuery();
+                    setDropdownOpen(false);
                   }}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-slate-100"
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#39ff14] to-[#00f5c4] px-3.5 text-xs font-extrabold text-slate-950 transition-all hover:brightness-110 whitespace-nowrap"
                 >
-                  <X className="h-4 w-4" />
+                  <Search className="h-3.5 w-3.5" />
+                  <span>Buscar</span>
                 </button>
-              ) : (
-                <kbd className="hidden md:inline-flex items-center rounded-md border border-slate-800 bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-                  ⌘K
-                </kbd>
-              )}
-            </div>
-          </div>
-
-          {/* Integrated Fast Action Segment */}
-          <div className="flex flex-wrap items-center justify-end gap-1 border-t border-slate-800/70 px-2 py-1.5 sm:border-l sm:border-t-0 sm:py-0">
-            <button
-              type="button"
-              onClick={() => {
-                onFiltersChange({ query: draftQuery });
-                handleCommitTypedQuery();
-                setDropdownOpen(false);
-              }}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-teal-400 px-3 text-xs font-bold text-slate-950 transition-colors hover:bg-teal-300 whitespace-nowrap"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span>Buscar</span>
-            </button>
 
             <button
               type="button"
@@ -737,6 +781,11 @@ export const UnifiedSearchBar: React.FC<UnifiedSearchBarProps> = ({
                 <span className="hidden xl:inline">Limpiar</span>
               </button>
             )}
+              </div>
+            </div>
+
+            {/* Small glass test-tube mouth emitting luminous neon particles */}
+            <TestTubeMouthParticles active={isLabIgnited} />
           </div>
         </div>
 
